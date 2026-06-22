@@ -28,6 +28,6 @@ import { SellerAuctionController } from './seller-auction.controller';
       useExisting: AuctionPrismaRepository,
     },
   ],
-  exports: [AuctionService, AUCTION_REPOSITORY],
+  exports: [AuctionService, AuctionCacheService, AUCTION_REPOSITORY],
 })
 export class AuctionModule {}

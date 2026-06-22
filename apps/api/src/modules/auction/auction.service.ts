@@ -17,6 +17,9 @@ import { UpdateAuctionDataDto } from './dto/update-auction-data.dto';
 import * as auctionRepository from './auction.repository';
 import { AuctionCacheService } from './auction-cache.service';
 
+const AUCTION_LIST_CACHE_TTL_SECONDS = 10;
+const AUCTION_FEATURED_CACHE_TTL_SECONDS = 10;
+
 @Injectable()
 export class AuctionService {
   constructor(
@@ -70,10 +73,21 @@ export class AuctionService {
     createData.categoryId = dto.categoryId;
     createData.thumbnailAsset = thumbnailAsset;
 
-    return this.auctionRepo.createWithRelations(createData);
+    const auction = await this.auctionRepo.createWithRelations(createData);
+    await this.auctionCache.bumpVersion();
+
+    return auction;
   }
 
   async findAll(query: ListAuctionDto) {
+    return this.auctionCache.getOrSet(
+      await this.auctionCache.listKey(query),
+      AUCTION_LIST_CACHE_TTL_SECONDS,
+      () => this.findAllFresh(query),
+    );
+  }
+
+  private async findAllFresh(query: ListAuctionDto) {
     const [items, total] = await Promise.all([
       this.auctionRepo.findMany(query),
       this.auctionRepo.count(query),
@@ -161,7 +175,7 @@ export class AuctionService {
   async findFeatured() {
     return this.auctionCache.getOrSet(
       await this.auctionCache.featuredKey(),
-      10,
+      AUCTION_FEATURED_CACHE_TTL_SECONDS,
       async () => {
         const items = await this.auctionRepo.findFeaturedLiveAuctions(2);
 
@@ -256,7 +270,10 @@ export class AuctionService {
     updateData.categoryId = dto.categoryId;
     updateData.thumbnailAsset = thumbnailAsset;
 
-    return this.auctionRepo.updateWithRelations(updateData);
+    const auction = await this.auctionRepo.updateWithRelations(updateData);
+    await this.auctionCache.bumpVersion();
+
+    return auction;
   }
 
   async publish(id: string, sellerId: string) {
@@ -317,6 +334,8 @@ export class AuctionService {
       status: updatedAuction.status,
     });
 
+    await this.auctionCache.bumpVersion();
+
     return updatedAuction;
   }
 
@@ -340,6 +359,8 @@ export class AuctionService {
 
     await this.auctionLifecycleService.cancelEndAuction(current.id);
     await this.auctionLifecycleService.cancelStartAuction(current.id);
+    await this.auctionCache.bumpVersion();
+
     return updatedAuction;
   }
 
@@ -368,7 +389,10 @@ export class AuctionService {
       );
     }
 
-    return this.auctionRepo.delete(id);
+    const deletedAuction = await this.auctionRepo.delete(id);
+    await this.auctionCache.bumpVersion();
+
+    return deletedAuction;
   }
 
   private async generateAuctionCode() {

@@ -4,6 +4,7 @@ import { ERROR_CODES } from '@repo/shared';
 import { AppException } from 'src/common/errors/app.exception';
 
 import * as auctionRepository from '../auction/auction.repository';
+import { AuctionCacheService } from '../auction/auction-cache.service';
 import * as auctionRealtimePublisher from '../auction-realtime/contracts/auction-realtime.publisher';
 
 import { CreateBidDto } from './dto/create-bid.dto';
@@ -22,14 +23,19 @@ export class BidService {
     private readonly auctionRepo: auctionRepository.IAuctionRepository,
     @Inject(auctionRealtimePublisher.AUCTION_REALTIME_PUBLISHER)
     private readonly auctionRealtimePublisher: auctionRealtimePublisher.AuctionRealtimePublisher,
+    private readonly auctionCache: AuctionCacheService,
   ) {}
 
   async placeBid(auctionId: string, bidderId: string, dto: CreateBidDto) {
-    return this.bidTransactionRepository.placeBid({
+    const bid = await this.bidTransactionRepository.placeBid({
       auctionId,
       bidderId,
       amount: dto.amount,
     });
+
+    await this.auctionCache.bumpVersion();
+
+    return bid;
   }
 
   async listAuctionBids(auctionId: string, query: ListBidsDto) {
