@@ -1,0 +1,86 @@
+# Standalone authentication-only configuration. Do not include in the old SSH pipeline.
+# Select this path in GitLab project CI/CD settings before pushing it to main.
+stages:
+  - verify
+
+workflow:
+  rules:
+    - if: '$CI_PROJECT_ID == "81463959" && $CI_PIPELINE_SOURCE == "web"'
+    - when: never
+
+.aws_oidc_check_base:
+  stage: verify
+  image:
+    name: public.ecr.aws/aws-cli/aws-cli:2.38.1
+    entrypoint: [""]
+  variables:
+    GIT_STRATEGY: none
+    AWS_EC2_METADATA_DISABLED: "true"
+  interruptible: false
+  resource_group: auction-lab
+  id_tokens:
+    GITLAB_OIDC_TOKEN:
+      aud: sts.amazonaws.com
+  before_script:
+    - |
+      set -eu
+      if [ "${CI_DEBUG_TRACE:-false}" = "true" ]; then
+        echo "Disable CI_DEBUG_TRACE before handling an OIDC token."
+        exit 1
+      fi
+      umask 077
+      oidc_token_file=$(mktemp)
+      oidc_error_file=$(mktemp)
+      trap 'rm -f "$oidc_token_file" "$oidc_error_file"' EXIT
+      printf '%s' "$GITLAB_OIDC_TOKEN" > "$oidc_token_file"
+      unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE
+      export AWS_SHARED_CREDENTIALS_FILE=/dev/null
+      export AWS_CONFIG_FILE=/dev/null
+      export AWS_ROLE_ARN=arn:aws:iam::955075461109:role/auction-lab-ecr-publisher
+      export AWS_WEB_IDENTITY_TOKEN_FILE="$oidc_token_file"
+      export AWS_ROLE_SESSION_NAME="gitlab-${CI_PROJECT_ID}-${CI_PIPELINE_ID}"
+      export AWS_REGION=ap-southeast-1
+      export AWS_DEFAULT_REGION=ap-southeast-1
+      export AWS_STS_REGIONAL_ENDPOINTS=regional
+      export AWS_PAGER=''
+
+aws_oidc_identity_main:
+  extends: .aws_oidc_check_base
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true"'
+      when: manual
+      allow_failure: false
+    - when: never
+  script:
+    - |
+      set -eu
+      identity=$(aws sts get-caller-identity --query 'join(`|`, [Account, Arn])' --output text)
+      case "$identity" in
+        '955075461109|arn:aws:sts::955075461109:assumed-role/auction-lab-ecr-publisher/'*)
+          printf 'Verified OIDC identity: %s\n' "$identity"
+          ;;
+        *)
+          echo "Unexpected AWS identity."
+          exit 1
+          ;;
+      esac
+
+aws_oidc_reject_other_branch:
+  extends: .aws_oidc_check_base
+  rules:
+    - if: '$CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != "main"'
+      when: manual
+      allow_failure: false
+    - when: never
+  script:
+    - |
+      set -eu
+      if aws sts get-caller-identity --output json > /dev/null 2> "$oidc_error_file"; then
+        echo "SECURITY CHECK FAILED: another branch assumed the lab publisher role."
+        exit 1
+      elif grep -q 'AccessDenied' "$oidc_error_file"; then
+        echo "Verified: this branch is denied access to the lab publisher role."
+      else
+        echo "Authentication failed for a reason other than AccessDenied; negative test is inconclusive."
+        exit 1
+      fi

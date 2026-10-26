@@ -1,0 +1,88 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GitLab OIDC provider and protected-main ECR publisher role for Auction lab.
+
+Parameters:
+  Project: { Type: String, Default: auction }
+  Environment: { Type: String, Default: lab }
+  Owner: { Type: String, Default: s003-owner-console }
+  GitLabProjectPath: { Type: String, Default: AkaDNT/Auction }
+  GitLabProjectId: { Type: String, Default: '81463959' }
+  GitLabNamespaceId: { Type: String, Default: '117155107' }
+  GitLabProtectedBranch: { Type: String, Default: main }
+
+Resources:
+  GitLabOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Url: https://gitlab.com
+      ClientIdList: [sts.amazonaws.com]
+      ThumbprintList: [d89e3bd43d5d909b47a18977aa9d5ce36cee184c]
+      Tags:
+        - { Key: Name, Value: auction-lab-gitlab-oidc }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+  GitLabPublisherRole:
+    Type: AWS::IAM::Role
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RoleName: auction-lab-ecr-publisher
+      Description: GitLab protected main publisher for Auction lab ECR repositories
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: OnlyAuctionGitlabProtectedMain
+            Effect: Allow
+            Principal: { Federated: { Ref: GitLabOidcProvider } }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                'gitlab.com:aud': sts.amazonaws.com
+                'gitlab.com:sub': { 'Fn::Sub': 'project_path:${GitLabProjectPath}:ref_type:branch:ref:${GitLabProtectedBranch}' }
+                'gitlab.com:project_id': { Ref: GitLabProjectId }
+                'gitlab.com:namespace_id': { Ref: GitLabNamespaceId }
+                'gitlab.com:ref_protected': 'true'
+      Policies:
+        - PolicyName: AuctionLabEcrPublish
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: GetSingaporeEcrLoginToken
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+                Condition: { StringEquals: { 'aws:RequestedRegion': ap-southeast-1 } }
+              - Sid: PublishReadAndScanOnlyThreeLabRepositories
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:InitiateLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:CompleteLayerUpload
+                  - ecr:PutImage
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:DescribeImages
+                  - ecr:DescribeRepositories
+                  - ecr:StartImageScan
+                  - ecr:DescribeImageScanFindings
+                Resource:
+                  - { 'Fn::Sub': 'arn:${AWS::Partition}:ecr:ap-southeast-1:${AWS::AccountId}:repository/auction-lab/api' }
+                  - { 'Fn::Sub': 'arn:${AWS::Partition}:ecr:ap-southeast-1:${AWS::AccountId}:repository/auction-lab/worker' }
+                  - { 'Fn::Sub': 'arn:${AWS::Partition}:ecr:ap-southeast-1:${AWS::AccountId}:repository/auction-lab/web' }
+                Condition:
+                  StringEquals:
+                    'aws:RequestedRegion': ap-southeast-1
+                    'aws:ResourceTag/Project': auction
+                    'aws:ResourceTag/Environment': lab
+      Tags:
+        - { Key: Name, Value: auction-lab-ecr-publisher }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }

@@ -1,0 +1,22 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OnlyAuctionGitlabProtectedMain",
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::955075461109:oidc-provider/gitlab.com"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "gitlab.com:aud": "sts.amazonaws.com",
+          "gitlab.com:sub": "project_path:AkaDNT/Auction:ref_type:branch:ref:main",
+          "gitlab.com:project_id": "81463959",
+          "gitlab.com:namespace_id": "117155107",
+          "gitlab.com:ref_protected": "true"
+        }
+      }
+    }
+  ]
+}

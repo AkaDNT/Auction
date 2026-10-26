@@ -1,0 +1,63 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Auction lab ECR repositories with immutable tags and untagged-only retention.
+
+Parameters:
+  Project: { Type: String, Default: auction }
+  Environment: { Type: String, Default: lab }
+  Owner: { Type: String, Default: s003-owner-console }
+
+Resources:
+  ApiRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: auction-lab/api
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: false }
+      EncryptionConfiguration: { EncryptionType: AES256 }
+      EmptyOnDelete: false
+      LifecyclePolicy:
+        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"Expire only untagged images older than fourteen days; tagged releases are reviewed separately","selection":{"tagStatus":"untagged","countType":"sinceImagePushed","countUnit":"days","countNumber":14},"action":{"type":"expire"}}]}'
+      Tags:
+        - { Key: Name, Value: auction-lab-api }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+  WorkerRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: auction-lab/worker
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: false }
+      EncryptionConfiguration: { EncryptionType: AES256 }
+      EmptyOnDelete: false
+      LifecyclePolicy:
+        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"Expire only untagged images older than fourteen days; tagged releases are reviewed separately","selection":{"tagStatus":"untagged","countType":"sinceImagePushed","countUnit":"days","countNumber":14},"action":{"type":"expire"}}]}'
+      Tags:
+        - { Key: Name, Value: auction-lab-worker }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+  WebRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: auction-lab/web
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: false }
+      EncryptionConfiguration: { EncryptionType: AES256 }
+      EmptyOnDelete: false
+      LifecyclePolicy:
+        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"Expire only untagged images older than fourteen days; tagged releases are reviewed separately","selection":{"tagStatus":"untagged","countType":"sinceImagePushed","countUnit":"days","countNumber":14},"action":{"type":"expire"}}]}'
+      Tags:
+        - { Key: Name, Value: auction-lab-web }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }

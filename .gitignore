@@ -5,3 +5,8 @@ dist
 .env.prod
 ADMIN_DESIGN.md
 manual-deploy.sh
+
+# Local-only implementation plans, execution logs, and private handoff artifacts
+/.local-docs/
+/.local-infra/
+/env-credentials-handoff.zip

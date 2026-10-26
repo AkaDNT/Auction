@@ -1,0 +1,71 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DiscoverExistingOidcProviders",
+      "Effect": "Allow",
+      "Action": "iam:ListOpenIDConnectProviders",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "aws:RequestedRegion": "us-east-1" }
+      }
+    },
+    {
+      "Sid": "ReadOnlyGitlabProviderAndLabPublisherRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetOpenIDConnectProvider",
+        "iam:GetRole",
+        "iam:GetRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies"
+      ],
+      "Resource": [
+        "arn:aws:iam::955075461109:oidc-provider/gitlab.com",
+        "arn:aws:iam::955075461109:role/auction-lab-ecr-publisher"
+      ],
+      "Condition": {
+        "StringEquals": { "aws:RequestedRegion": "us-east-1" }
+      }
+    },
+    {
+      "Sid": "CreateOnlyTaggedGitlabProviderAndPublisherRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateOpenIDConnectProvider",
+        "iam:TagOpenIDConnectProvider",
+        "iam:CreateRole",
+        "iam:TagRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::955075461109:oidc-provider/gitlab.com",
+        "arn:aws:iam::955075461109:role/auction-lab-ecr-publisher"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1",
+          "aws:RequestTag/Project": "auction",
+          "aws:RequestTag/Environment": "lab",
+          "aws:RequestTag/ManagedBy": "aws-cli"
+        },
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": ["Name", "Project", "Environment", "ManagedBy", "Owner"]
+        }
+      }
+    },
+    {
+      "Sid": "ConfigureOnlyTaggedPublisherInlinePolicy",
+      "Effect": "Allow",
+      "Action": "iam:PutRolePolicy",
+      "Resource": "arn:aws:iam::955075461109:role/auction-lab-ecr-publisher",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1",
+          "aws:ResourceTag/Project": "auction",
+          "aws:ResourceTag/Environment": "lab",
+          "aws:ResourceTag/ManagedBy": "aws-cli"
+        }
+      }
+    }
+  ]
+}

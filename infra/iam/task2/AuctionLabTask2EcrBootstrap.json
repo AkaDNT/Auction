@@ -1,0 +1,53 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CreateAndTagOnlyThreeLabRepositories",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:CreateRepository",
+        "ecr:TagResource"
+      ],
+      "Resource": [
+        "arn:aws:ecr:ap-southeast-1:955075461109:repository/auction-lab/api",
+        "arn:aws:ecr:ap-southeast-1:955075461109:repository/auction-lab/worker",
+        "arn:aws:ecr:ap-southeast-1:955075461109:repository/auction-lab/web"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-southeast-1",
+          "aws:RequestTag/Project": "auction",
+          "aws:RequestTag/Environment": "lab",
+          "aws:RequestTag/ManagedBy": "aws-cli"
+        },
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": ["Name", "Project", "Environment", "ManagedBy", "Owner"]
+        }
+      }
+    },
+    {
+      "Sid": "ReadAndConfigureLifecycleOfTaggedLabRepositories",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:DescribeRepositories",
+        "ecr:DescribeImages",
+        "ecr:ListTagsForResource",
+        "ecr:GetLifecyclePolicy",
+        "ecr:PutLifecyclePolicy"
+      ],
+      "Resource": [
+        "arn:aws:ecr:ap-southeast-1:955075461109:repository/auction-lab/api",
+        "arn:aws:ecr:ap-southeast-1:955075461109:repository/auction-lab/worker",
+        "arn:aws:ecr:ap-southeast-1:955075461109:repository/auction-lab/web"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-southeast-1",
+          "aws:ResourceTag/Project": "auction",
+          "aws:ResourceTag/Environment": "lab",
+          "aws:ResourceTag/ManagedBy": "aws-cli"
+        }
+      }
+    }
+  ]
+}

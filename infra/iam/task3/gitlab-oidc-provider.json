@@ -1,0 +1,11 @@
+{
+  "Url": "https://gitlab.com",
+  "ClientIDList": ["sts.amazonaws.com"],
+  "Tags": [
+    { "Key": "Name", "Value": "auction-lab-gitlab-oidc" },
+    { "Key": "Project", "Value": "auction" },
+    { "Key": "Environment", "Value": "lab" },
+    { "Key": "ManagedBy", "Value": "aws-cli" },
+    { "Key": "Owner", "Value": "s003-owner-console" }
+  ]
+}

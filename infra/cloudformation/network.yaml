@@ -1,0 +1,327 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Auction lab network imported from the existing AWS CLI provisioned resources.
+
+Parameters:
+  Project:
+    Type: String
+    Default: auction
+  Environment:
+    Type: String
+    Default: lab
+  Owner:
+    Type: String
+    Default: s003-owner-console
+  Prefix:
+    Type: String
+    Default: auction-lab
+  AvailabilityZoneA:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Default: ap-southeast-1a
+  AvailabilityZoneB:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Default: ap-southeast-1b
+
+Resources:
+  LabVpc:
+    Type: AWS::EC2::VPC
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      CidrBlock: 10.42.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      InstanceTenancy: default
+      Tags:
+        - { Key: Name, Value: { 'Fn::Sub': '${Prefix}-vpc' } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Tags:
+        - { Key: Name, Value: { 'Fn::Sub': '${Prefix}-igw' } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  InternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      InternetGatewayId: { Ref: InternetGateway }
+      VpcId: { Ref: LabVpc }
+
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VpcId: { Ref: LabVpc }
+      AvailabilityZone: { Ref: AvailabilityZoneA }
+      CidrBlock: 10.42.0.0/24
+      MapPublicIpOnLaunch: false
+      Tags:
+        - { Key: Name, Value: { 'Fn::Sub': '${Prefix}-public-a' } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VpcId: { Ref: LabVpc }
+      AvailabilityZone: { Ref: AvailabilityZoneB }
+      CidrBlock: 10.42.1.0/24
+      MapPublicIpOnLaunch: false
+      Tags:
+        - { Key: Name, Value: { 'Fn::Sub': '${Prefix}-public-b' } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  DataSubnetA:
+    Type: AWS::EC2::Subnet
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VpcId: { Ref: LabVpc }
+      AvailabilityZone: { Ref: AvailabilityZoneA }
+      CidrBlock: 10.42.20.0/24
+      MapPublicIpOnLaunch: false
+      Tags:
+        - { Key: Name, Value: { 'Fn::Sub': '${Prefix}-data-a' } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  DataSubnetB:
+    Type: AWS::EC2::Subnet
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VpcId: { Ref: LabVpc }
+      AvailabilityZone: { Ref: AvailabilityZoneB }
+      CidrBlock: 10.42.21.0/24
+      MapPublicIpOnLaunch: false
+      Tags:
+        - { Key: Name, Value: { 'Fn::Sub': '${Prefix}-data-b' } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VpcId: { Ref: LabVpc }
+      Tags:
+        - { Key: Name, Value: { 'Fn::Sub': '${Prefix}-rt-public' } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  DataRouteTable:
+    Type: AWS::EC2::RouteTable
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VpcId: { Ref: LabVpc }
+      Tags:
+        - { Key: Name, Value: { 'Fn::Sub': '${Prefix}-rt-data' } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RouteTableId: { Ref: PublicRouteTable }
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: { Ref: InternetGateway }
+
+  PublicSubnetARouteAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties: { RouteTableId: { Ref: PublicRouteTable }, SubnetId: { Ref: PublicSubnetA } }
+  PublicSubnetBRouteAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties: { RouteTableId: { Ref: PublicRouteTable }, SubnetId: { Ref: PublicSubnetB } }
+  DataSubnetARouteAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties: { RouteTableId: { Ref: DataRouteTable }, SubnetId: { Ref: DataSubnetA } }
+  DataSubnetBRouteAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties: { RouteTableId: { Ref: DataRouteTable }, SubnetId: { Ref: DataSubnetB } }
+
+  WebSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      GroupName: { 'Fn::Sub': '${Prefix}-sg-web' }
+      GroupDescription: Auction lab web boundary
+      VpcId: { Ref: LabVpc }
+      SecurityGroupIngress: []
+      SecurityGroupEgress: []
+      Tags:
+        - { Key: Name, Value: { 'Fn::Sub': '${Prefix}-sg-web' } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+  ApiSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      GroupName: { 'Fn::Sub': '${Prefix}-sg-api' }
+      GroupDescription: Auction lab api boundary
+      VpcId: { Ref: LabVpc }
+      SecurityGroupIngress: []
+      SecurityGroupEgress: []
+      Tags:
+        - { Key: Name, Value: { 'Fn::Sub': '${Prefix}-sg-api' } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+  WorkerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      GroupName: { 'Fn::Sub': '${Prefix}-sg-worker' }
+      GroupDescription: Auction lab worker boundary
+      VpcId: { Ref: LabVpc }
+      SecurityGroupIngress: []
+      SecurityGroupEgress: []
+      Tags:
+        - { Key: Name, Value: { 'Fn::Sub': '${Prefix}-sg-worker' } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+  MigrateSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      GroupName: { 'Fn::Sub': '${Prefix}-sg-migrate' }
+      GroupDescription: Auction lab migrate boundary
+      VpcId: { Ref: LabVpc }
+      SecurityGroupIngress: []
+      SecurityGroupEgress: []
+      Tags:
+        - { Key: Name, Value: { 'Fn::Sub': '${Prefix}-sg-migrate' } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      GroupName: { 'Fn::Sub': '${Prefix}-sg-db' }
+      GroupDescription: Auction lab db boundary
+      VpcId: { Ref: LabVpc }
+      SecurityGroupEgress: []
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: { Ref: ApiSecurityGroup } }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: { Ref: WorkerSecurityGroup } }
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: { Ref: MigrateSecurityGroup } }
+      Tags:
+        - { Key: Name, Value: { 'Fn::Sub': '${Prefix}-sg-db' } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+  RedisSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      GroupName: { 'Fn::Sub': '${Prefix}-sg-redis' }
+      GroupDescription: Auction lab redis boundary
+      VpcId: { Ref: LabVpc }
+      SecurityGroupEgress: []
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 6379, ToPort: 6379, SourceSecurityGroupId: { Ref: ApiSecurityGroup } }
+        - { IpProtocol: tcp, FromPort: 6379, ToPort: 6379, SourceSecurityGroupId: { Ref: WorkerSecurityGroup } }
+      Tags:
+        - { Key: Name, Value: { 'Fn::Sub': '${Prefix}-sg-redis' } }
+        - { Key: Project, Value: { Ref: Project } }
+        - { Key: Environment, Value: { Ref: Environment } }
+        - { Key: ManagedBy, Value: aws-cli }
+        - { Key: Owner, Value: { Ref: Owner } }
+
+  WebHttpsEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties: { GroupId: { Ref: WebSecurityGroup }, IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+  ApiHttpsEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties: { GroupId: { Ref: ApiSecurityGroup }, IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+  ApiDbEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties: { GroupId: { Ref: ApiSecurityGroup }, IpProtocol: tcp, FromPort: 5432, ToPort: 5432, DestinationSecurityGroupId: { Ref: DbSecurityGroup } }
+  ApiRedisEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties: { GroupId: { Ref: ApiSecurityGroup }, IpProtocol: tcp, FromPort: 6379, ToPort: 6379, DestinationSecurityGroupId: { Ref: RedisSecurityGroup } }
+  WorkerHttpsEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties: { GroupId: { Ref: WorkerSecurityGroup }, IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+  WorkerDbEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties: { GroupId: { Ref: WorkerSecurityGroup }, IpProtocol: tcp, FromPort: 5432, ToPort: 5432, DestinationSecurityGroupId: { Ref: DbSecurityGroup } }
+  WorkerRedisEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties: { GroupId: { Ref: WorkerSecurityGroup }, IpProtocol: tcp, FromPort: 6379, ToPort: 6379, DestinationSecurityGroupId: { Ref: RedisSecurityGroup } }
+  MigrateHttpsEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties: { GroupId: { Ref: MigrateSecurityGroup }, IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+  MigrateDbEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties: { GroupId: { Ref: MigrateSecurityGroup }, IpProtocol: tcp, FromPort: 5432, ToPort: 5432, DestinationSecurityGroupId: { Ref: DbSecurityGroup } }

@@ -1,0 +1,134 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ValidateAndSummarizeLocalTemplates",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:ValidateTemplate",
+        "cloudformation:GetTemplateSummary"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "aws:RequestedRegion": "ap-southeast-1" }
+      }
+    },
+    {
+      "Sid": "CreateOnlyApprovedAuctionLabImportTypes",
+      "Effect": "Allow",
+      "Action": "cloudformation:CreateChangeSet",
+      "Resource": [
+        "arn:aws:cloudformation:ap-southeast-1:955075461109:stack/auction-lab-network/*",
+        "arn:aws:cloudformation:ap-southeast-1:955075461109:stack/auction-lab-registry/*",
+        "arn:aws:cloudformation:ap-southeast-1:955075461109:stack/auction-lab-identity/*",
+        "arn:aws:cloudformation:ap-southeast-1:955075461109:changeSet/auction-lab-import-*/*"
+      ],
+      "Condition": {
+        "StringEquals": { "aws:RequestedRegion": "ap-southeast-1" },
+        "ForAllValues:StringEquals": {
+          "cloudformation:ImportResourceTypes": [
+            "AWS::EC2::VPC",
+            "AWS::EC2::InternetGateway",
+            "AWS::EC2::VPCGatewayAttachment",
+            "AWS::EC2::Subnet",
+            "AWS::EC2::RouteTable",
+            "AWS::EC2::Route",
+            "AWS::EC2::SubnetRouteTableAssociation",
+            "AWS::EC2::SecurityGroup",
+            "AWS::EC2::SecurityGroupEgress",
+            "AWS::ECR::Repository",
+            "AWS::IAM::OIDCProvider",
+            "AWS::IAM::Role"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "ReadDriftDetectionOperationStatus",
+      "Effect": "Allow",
+      "Action": "cloudformation:DescribeStackDriftDetectionStatus",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "aws:RequestedRegion": "ap-southeast-1" }
+      }
+    },
+    {
+      "Sid": "ListGitLabOidcProvidersForVerification",
+      "Effect": "Allow",
+      "Action": "iam:ListOpenIDConnectProviders",
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReviewAndExecuteOnlyAuctionLabImportChangeSets",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:DescribeChangeSet",
+        "cloudformation:ExecuteChangeSet",
+        "cloudformation:DescribeStacks",
+        "cloudformation:DescribeStackEvents",
+        "cloudformation:ListStackResources",
+        "cloudformation:UpdateTerminationProtection",
+        "cloudformation:DetectStackDrift",
+        "cloudformation:DetectStackResourceDrift",
+        "cloudformation:DescribeStackResourceDrifts"
+      ],
+      "Resource": [
+        "arn:aws:cloudformation:ap-southeast-1:955075461109:stack/auction-lab-network/*",
+        "arn:aws:cloudformation:ap-southeast-1:955075461109:stack/auction-lab-registry/*",
+        "arn:aws:cloudformation:ap-southeast-1:955075461109:stack/auction-lab-identity/*",
+        "arn:aws:cloudformation:ap-southeast-1:955075461109:changeSet/auction-lab-import-*/*"
+      ],
+      "Condition": {
+        "StringEquals": { "aws:RequestedRegion": "ap-southeast-1" }
+      }
+    },
+    {
+      "Sid": "ReadExactImportedGitLabIdentityResources",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetOpenIDConnectProvider",
+        "iam:ListOpenIDConnectProviderTags",
+        "iam:GetRole",
+        "iam:GetRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies"
+      ],
+      "Resource": [
+        "arn:aws:iam::955075461109:oidc-provider/gitlab.com",
+        "arn:aws:iam::955075461109:role/auction-lab-ecr-publisher"
+      ]
+    },
+    {
+      "Sid": "ReconcileExactImportedEcrRepositories",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:DescribeRepositories",
+        "ecr:GetLifecyclePolicy",
+        "ecr:GetRepositoryPolicy",
+        "ecr:ListTagsForResource",
+        "ecr:PutImageScanningConfiguration",
+        "ecr:PutImageTagMutability",
+        "ecr:PutLifecyclePolicy",
+        "ecr:TagResource",
+        "ecr:UntagResource"
+      ],
+      "Resource": [
+        "arn:aws:ecr:ap-southeast-1:955075461109:repository/auction-lab/api",
+        "arn:aws:ecr:ap-southeast-1:955075461109:repository/auction-lab/worker",
+        "arn:aws:ecr:ap-southeast-1:955075461109:repository/auction-lab/web"
+      ],
+      "Condition": {
+        "StringEquals": { "aws:RequestedRegion": "ap-southeast-1" }
+      }
+    },
+    {
+      "Sid": "DeleteOnlyFailedRegistryImportStack",
+      "Effect": "Allow",
+      "Action": "cloudformation:DeleteStack",
+      "Resource": "arn:aws:cloudformation:ap-southeast-1:955075461109:stack/auction-lab-registry/*",
+      "Condition": {
+        "StringEquals": { "aws:RequestedRegion": "ap-southeast-1" }
+      }
+    }
+  ]
+}
