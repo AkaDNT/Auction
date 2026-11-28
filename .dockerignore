@@ -57,3 +57,12 @@ specs
 
 # optional: docker file itself usually not need copy into image
 .dockerignore
+
+# Independent workspace and private local material
+c2c-platform/
+**/.local-docs/
+**/.local-infra/
+**/.playwright-mcp/
+**/env-credentials-handoff/
+**/env-credentials-handoff.zip
+**/.env*
