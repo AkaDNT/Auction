@@ -19,6 +19,14 @@ For the integration suite, start the disposable PostgreSQL service defined in [l
 
 The [standalone CI workflow](.github/workflows/ci.yml) documents the checks for this workspace. GitHub discovers workflows at the repository root. In this combined repository, this nested workflow is a reference.
 
-## Implementation scope
+## Current implementation
 
 The snapshot includes Cognito sessions and MFA step-up, seller eligibility, private listing media, review and suspension, and authoritative public listing reads. The realtime auction room, bidding and settlement demo are in [Auction Hub](../README.md).
+
+
+## Remaining launch work
+
+- Implement the C2C bidding and closing flow, including PostgreSQL concurrency, retry and deadline handling.
+- Complete listing search, buyer–seller contact handoff, and verified billing for seller platform services.
+- Verify the complete seller-to-moderator workflow and cloud integrations in a configured environment.
+- Exercise deployment, monitoring, database restore and release rollback before a controlled beta.

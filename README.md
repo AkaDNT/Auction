@@ -1,6 +1,17 @@
 # Auction Hub
 
-A modern, real-time auction platform for buying and selling items online.
+Auction Hub includes a realtime auction demo and a separate C2C workspace under active development for production use.
+
+## C2C production readiness
+
+The [C2C workspace](c2c-platform/README.md) contains a Next.js frontend, a NestJS API and worker, and PostgreSQL migrations. The current snapshot includes:
+
+- **Identity and access** — Cognito sessions, MFA step-up for privileged actions, and application-managed seller and moderator permissions.
+- **Listing lifecycle** — seller eligibility, listing review and suspension, and public visibility checks against PostgreSQL.
+- **Media processing** — private S3 uploads, version-aware validation, asynchronous processing, and CDK stacks for media storage and access.
+- **Verification** — versioned OpenAPI and event contracts, PostgreSQL integration tests, and isolated local test infrastructure.
+
+The C2C workspace is still in development. Transaction-safe bidding and settlement, seller service billing, and deployment and recovery verification remain ahead. The realtime auction demo below runs from the root workspace.
 
 🔗 **[View Live Demo →](https://vinabid.store/)**
 
@@ -14,7 +25,7 @@ A modern, real-time auction platform for buying and selling items online.
 
 ## Features
 
-- ⚡ **Real-time Bidding** - Live auction updates via WebSocket (sub-second latency)
+- ⚡ **Real-time Bidding** - Live auction updates via WebSocket
 - 🔐 **Secure Authentication** - JWT-based auth with password hashing
 - 💳 **Wallet System** - Built-in balance and transaction management
 - 📸 **Image Management** - AWS S3 integration for product images
