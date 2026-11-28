@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "exclude": ["node_modules", "**/*.unit.spec.ts", "**/*.integration.spec.ts"]
+}

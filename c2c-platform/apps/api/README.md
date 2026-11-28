@@ -1,0 +1,15 @@
+# API scaffold
+
+`GET /livez` confirms the HTTP process is running. `GET /readyz` checks PostgreSQL and returns 503 when unavailable. Both routes are described by `packages/contracts/openapi.yaml`. Business authentication, auction and billing flows are not implemented.
+
+The identity listener is a separate entrypoint, `src/internal-main.ts` (compiled as `dist/apps/api/src/internal-main.js` because the API build also compiles backend workspace sources). It binds only to `127.0.0.1`, defaults to port 4001, and is not registered on the public application. Run it with `npm run dev:internal --workspace=api`.
+
+`IDENTITY_MODE=local` uses the signed local provider fixture and a local encryption key. `IDENTITY_MODE=sandbox` uses the deployed Cognito pool and KMS key through HTTPS/AWS SDK, but remains restricted to a localhost web origin and loopback-only internal listener. Sandbox requires temporary assumed-role credentials in `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN`; do not use root or long-lived access keys. It is a developer verification runtime, not production deployment. `IDENTITY_MODE=production` remains rejected by this listener.
+
+Never put AWS credentials, OTPs, provider tokens, or internal service credentials in tracked files, browser variables, or logs. The BFF service credential is server-only and must match between the web and internal API processes. The browser receives only the opaque session and CSRF cookies. `packages/contracts/internal-openapi.yaml` describes the internal routes; browser routes are in `packages/contracts/bff-openapi.yaml`.
+
+Run from the workspace root with `npm run dev --workspace api`. Set `DATABASE_URL` and apply migrations explicitly before startup. Set `API_PORT` (preferred) or `PORT` to change the default port 4000. Shutdown hooks close the database pool on termination. Root test commands discover API unit/integration tests by filename suffix.
+
+Local sign-out operations can be processed one bounded batch at a time with `npm run identity:dispatch-sign-outs --workspace=@repo/backend`. This requires `IDENTITY_MODE=local`, `DATABASE_URL`, `IDENTITY_LOCAL_KEY`, `COGNITO_ISSUER`, `COGNITO_CLIENT_ID` and a loopback HTTP `COGNITO_SIGN_OUT_ENDPOINT` serving the provider fixture. The command does not register a background worker or call deployed Cognito. It prints examined/completed counts; unknown or expired deliveries remain in review and are not retried automatically. Pending global sign-out continues to block new login until completion. Do not clear review state without an approved reconciliation procedure.
+
+Add `-- --watch` to that npm command to run successive batches with a one-second pause. SIGINT/SIGTERM stops new operations, allows the current delivery to finish under its existing provider timeout, and closes the SDK client and database pool. This is an explicitly started local process; the default worker entrypoint remains database preflight only. A process crash preserves pending work; expired claimed deliveries move to review rather than being sent again blindly.

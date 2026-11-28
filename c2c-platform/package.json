@@ -1,0 +1,51 @@
+{
+  "name": "auction-c2c",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "npm@11.12.1",
+  "engines": {
+    "node": ">=24.22.3 <25",
+    "npm": ">=11 <12"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "infra/cdk"
+  ],
+  "scripts": {
+    "dev": "turbo run dev",
+    "dev:backend": "node --env-file=.env ./node_modules/turbo/bin/turbo run api#prod api#start:internal --env-mode=loose",
+    "dev:internal": "turbo run build --filter=api && node --env-file=.env ./apps/api/dist/apps/api/src/internal-main.js",
+    "dev:web": "node --env-file=.env ./node_modules/turbo/bin/turbo run web#dev --env-mode=loose",
+    "dev:worker": "node --env-file=.env ./node_modules/turbo/bin/turbo run worker#dev --env-mode=loose",
+    "dev:full": "node --env-file=.env ./node_modules/turbo/bin/turbo run api#prod api#start:internal web#dev worker#dev --env-mode=loose",
+    "dev:sign-outs": "npm run build --workspace=@repo/backend && node --env-file=.env ./packages/backend/dist/modules/identity/infrastructure/cognito/run-local-sign-outs.js --watch",
+    "build": "turbo run build",
+    "lint": "turbo run lint && npm run lint:tooling",
+    "lint:tooling": "eslint --config packages/shared/eslint.config.mjs \"scripts/**/*.mjs\" packages/contracts/*.ts",
+    "typecheck": "turbo run typecheck",
+    "test:unit": "node scripts/run-tests.mjs unit",
+    "test:integration": "node scripts/run-tests.mjs integration",
+    "build:aws-emulator": "docker build --file infra/aws-emulator/Dockerfile --tag auction-c2c-aws-emulator:1.0.385.1 infra/aws-emulator",
+    "test:aws-emulator:kms": "npm run build --workspace=@repo/backend && node scripts/aws-emulator-kms.integration.mjs",
+    "test:aws-emulator:listing-media": "npm run build --workspace=@repo/backend && npm run build --workspace=worker && node scripts/aws-emulator-listing-media.integration.mjs",
+    "test": "npm run test:unit && npm run test:integration",
+    "lint:contracts": "redocly lint --extends spec packages/contracts/openapi.yaml packages/contracts/internal-openapi.yaml packages/contracts/bff-openapi.yaml",
+    "scan:secrets": "node scripts/scan-secrets.mjs",
+    "audit:dependencies": "node scripts/audit-dependencies.mjs",
+    "check": "npm run lint && npm run lint:contracts && npm run typecheck && npm run test && npm run build"
+  },
+  "overrides": {
+    "@angular-devkit/core": "19.2.23",
+    "brace-expansion@1": "1.1.21",
+    "minimatch@>=7 <11.0.1": "11.0.1"
+  },
+  "devDependencies": {
+    "@redocly/cli": "2.77.0",
+    "eslint": "^9.18.0",
+    "prettier": "^3.4.2",
+    "turbo": "^2.9.4",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.20.0"
+  }
+}

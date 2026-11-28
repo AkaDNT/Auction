@@ -1,0 +1,48 @@
+{
+  "name": "@repo/backend",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "require": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "identity:dispatch-sign-outs": "npm run build && node dist/modules/identity/infrastructure/cognito/run-local-sign-outs.js",
+    "identity:grant-sandbox-moderator": "npm run build && node dist/modules/identity/infrastructure/database/run-sandbox-moderator-grant.js",
+    "build": "tsc -p tsconfig.json && node scripts/copy-runtime-files.cjs",
+    "lint": "eslint --config ../../packages/shared/eslint.config.mjs \"src/**/*.ts\"",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:unit": "jest --config jest.config.cjs --runInBand --testRegex=.*\\.unit\\.spec\\.ts$",
+    "test:integration": "jest --config jest.config.cjs --runInBand --testRegex=.*\\.integration\\.spec\\.ts$",
+    "db:migrate": "npm run build && node dist/infrastructure/database/run-migrations.js",
+    "identity:bootstrap": "npm run build && node dist/modules/identity/infrastructure/database/run-administrator-bootstrap.js"
+  },
+  "devDependencies": {
+    "@nestjs/testing": "11.1.18",
+    "@types/node": "^24.0.0",
+    "jest": "^30.0.0",
+    "ts-jest": "^29.2.5",
+    "typescript": "^5.7.3"
+  },
+  "dependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "3.1168.0",
+    "@aws-sdk/client-kms": "3.1169.0",
+    "@aws-sdk/client-s3": "3.1169.0",
+    "@aws-sdk/client-sqs": "3.1169.0",
+    "@aws-sdk/credential-provider-ini": "3.973.30",
+    "@aws-sdk/credential-provider-node": "3.972.97",
+    "@aws-sdk/s3-request-presigner": "3.1169.0",
+    "@nestjs/common": "^11.0.1",
+    "@smithy/node-http-handler": "4.14.2",
+    "aws-jwt-verify": "^5.2.1",
+    "pg": "^8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "sharp": "0.35.5",
+    "typeorm": "^1.1.1"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:auction:seller:profile-reviewed:v1:payload",
+  "title": "Seller profile reviewed v1 payload",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sellerId", "profileVersion", "decision", "testData"],
+  "properties": {
+    "sellerId": { "type": "string", "format": "uuid" },
+    "profileVersion": { "type": "string", "pattern": "^[1-9][0-9]{0,18}$" },
+    "decision": { "type": "string", "enum": ["APPROVED", "REJECTED"] },
+    "testData": { "const": true }
+  }
+}

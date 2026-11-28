@@ -1,0 +1,247 @@
+openapi: 3.1.0
+info:
+  title: Auction C2C API
+  version: 1.0.0
+  description: >-
+    Foundation health contract and currently visible public auction listing reads.
+paths:
+  /api/v1/listings:
+    get:
+      operationId: listPublicListings
+      summary: Browse currently visible auction listings
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: '^[a-z][a-z0-9-]{0,63}$'
+        - name: condition
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: '^[a-z][a-z0-9-]{0,63}$'
+        - name: minPrice
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/VndFilter'
+        - name: maxPrice
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/VndFilter'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 1024
+            description: Opaque continuation token bound to the normalized filters.
+      responses:
+        '200':
+          description: A page ordered by published_at DESC and publication_id DESC.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicListingPage'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/listings/{publicationId}:
+    get:
+      operationId: getPublicListing
+      summary: Read a currently visible auction listing
+      parameters:
+        - name: publicationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Public listing details; private fields and media URLs are excluded.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicListing'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /livez:
+    get:
+      operationId: getLiveness
+      summary: Check whether the API process is running
+      responses:
+        '200':
+          description: The API process is running.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                additionalProperties: false
+  /readyz:
+    get:
+      operationId: getReadiness
+      summary: Check whether mandatory API dependencies are available
+      responses:
+        '200':
+          description: PostgreSQL is available.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ready
+                additionalProperties: false
+        '503':
+          description: A mandatory dependency is unavailable.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: unavailable
+                additionalProperties: false
+components:
+  schemas:
+    VndFilter:
+      type: string
+      pattern: '^(0|[1-9][0-9]{0,11}|1000000000000)$'
+      description: Integer VND amount from zero through 1,000,000,000,000 inclusive.
+    PublicListing:
+      type: object
+      required:
+        - publicationId
+        - title
+        - description
+        - categoryCode
+        - conditionCode
+        - currentPrice
+        - auctionStatus
+        - startsAt
+        - endsAt
+        - publishedAt
+      properties:
+        publicationId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+        categoryCode:
+          type: string
+        conditionCode:
+          type: string
+        currentPrice:
+          $ref: '#/components/schemas/VndFilter'
+        auctionStatus:
+          type: string
+          enum: [SCHEDULED, LIVE]
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        publishedAt:
+          type: string
+          format: date-time
+      additionalProperties: false
+    PublicListingPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/PublicListing'
+        nextCursor:
+          oneOf:
+            - type: string
+              maxLength: 1024
+            - type: 'null'
+      additionalProperties: false
+    ApiError:
+      type: object
+      required: [code, message, requestId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        requestId:
+          type: string
+          format: uuid
+      additionalProperties: false
+  responses:
+    InvalidRequest:
+      description: Query parameters or publication ID are invalid.
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    NotFound:
+      description: The publication is not currently visible.
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Unavailable:
+      description: Public reads are unavailable outside operating hours or while a dependency is unavailable.
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'

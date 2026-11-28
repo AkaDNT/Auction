@@ -1,0 +1,1457 @@
+openapi: 3.1.0
+info:
+  title: Auction C2C Internal Identity API
+  version: 1.0.0
+  description: >-
+    Local-only service API on a separate loopback listener. Never expose this
+    API to browsers or public ingress. This contract does not authorize a
+    deployed service-authentication configuration or real Cognito integration.
+security:
+  - InternalServiceCredential: []
+paths:
+  /internal/moderation/listings/queue/read:
+    post:
+      operationId: readInternalListingReviewQueue
+      summary: Read the authenticated moderator's pending listing review queue
+      description: >-
+        Requires an active account, a PRIVILEGED application session and the current listing.review permission.
+        Results contain only the current submitted listing version and are ordered by submission time then listing ID.
+        The response is private and must not be cached.
+      security: [{ InternalServiceCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReadListingReviewQueueCommand' }
+      responses:
+        '200':
+          description: One bounded page of pending review items and an opaque keyset cursor.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListingReviewQueuePage' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/moderation/listings/{listingId}/own-history/read:
+    post:
+      operationId: readOwnListingReviewHistory
+      summary: Read bounded moderation decisions for the authenticated listing owner
+      description: >-
+        Requires a valid active application session and CSRF proof. The owner is derived from the session;
+        callers cannot provide a seller identity. A listing not owned by the session user returns the same 404
+        as an unknown listing. Only version, decision, seller-readable reason and decision time are returned.
+        The response is private and must not be cached.
+      security: [{ InternalServiceCredential: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReadOwnListingReviewHistoryCommand' }
+      responses:
+        '200':
+          description: The latest 50 moderation decisions for the authenticated owner's listing, newest version first.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnListingReviewHistory' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '404': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/moderation/listings/{listingId}/preview/read:
+    post:
+      operationId: readInternalListingReviewPreview
+      summary: Read one exact pending listing submission and short-lived private image capabilities
+      description: >-
+        Requires an active privileged reviewer with the current listing.review permission and cannot be used
+        by the seller who submitted the listing. The requested version must still be the current PENDING_REVIEW
+        version with its immutable SUBMITTED media manifest. Only READY processed object versions are signed;
+        each S3 GET capability expires within 60 seconds. The response is private and must not be cached.
+      security: [{ InternalServiceCredential: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReadListingReviewPreviewCommand' }
+      responses:
+        '200':
+          description: Exact submitted listing content and short-lived private image URLs.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListingReviewPreview' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '404': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/moderation/listings/{listingId}/review:
+    post:
+      operationId: decideInternalListingReview
+      summary: Approve or reject the exact pending submitted listing version
+      description: >-
+        Requires an active PRIVILEGED session and the current listing.review permission. The reviewer cannot decide
+        their own listing. A decision applies only to the exact current submitted version, records a required 10–1,000
+        character reason, and commits the moderation record, listing state, audit, outbox event and idempotency result
+        atomically. Seller eligibility is not re-evaluated for content review; publication must check it again.
+        Approval does not publish the listing.
+      security: [{ InternalServiceCredential: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InternalListingReviewCommand' }
+      responses:
+        '200':
+          description: The durable decision for the exact listing content version.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListingReviewDecisionResult' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '409': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/moderation/listings/{listingId}/suspend:
+    post:
+      operationId: suspendInternalListing
+      summary: Suspend a published listing and durably request auction review
+      description: >-
+        Requires an active PRIVILEGED session and the current listing.suspend permission (ADMIN only).
+        Only PUBLISHED listings can be suspended. The command atomically changes the authoritative listing status,
+        records the moderation audit, appends listing.suspended.v1 to the transactional outbox, and stores the
+        idempotent result. The outbox handoff is pending until the Auction owner processes it; this response does
+        not claim that an auction has already transitioned. Bids and auction results are not mutated here.
+        The required reason is trimmed and must contain 10–1,000 Unicode code points. The response is private.
+      security: [{ InternalServiceCredential: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InternalListingSuspensionCommand' }
+      responses:
+        '200':
+          description: Listing suspension committed; auction handoff remains pending for its owning consumer.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListingSuspensionResult' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '409': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/identity/mfa/totp/enrollment:
+    post:
+      operationId: beginInternalTotpEnrollment
+      summary: Begin TOTP enrollment for the current Cognito user
+      description: Verifies the application session and CSRF token, then uses the server-held Cognito access token. The secret is returned once and must never be logged or cached.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credential, csrfToken, origin]
+              properties:
+                credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                origin: { type: string, format: uri, maxLength: 2048 }
+      responses:
+        '201':
+          description: One provider-generated TOTP setup secret.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [secretCode]
+                properties: { secretCode: { type: string, pattern: '^[A-Z2-7]{16,128}$' } }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '409': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/identity/mfa/totp/enrollment/verify:
+    post:
+      operationId: completeInternalTotpEnrollment
+      summary: Verify and prefer the current user's TOTP factor
+      description: Retry-safe after partial provider success; reads provider MFA state before deciding whether verification or preference remains.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credential, csrfToken, origin, userCode]
+              properties:
+                credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                origin: { type: string, format: uri, maxLength: 2048 }
+                userCode: { type: string, pattern: '^\d{6}$' }
+      responses:
+        '200':
+          description: TOTP is enrolled and preferred.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [enrolled]
+                properties: { enrolled: { type: boolean, const: true } }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/identity/step-up/attempts:
+    post:
+      operationId: startInternalLocalStepUp
+      summary: Create an encrypted step-up attempt bound to the current session
+      description: >-
+        Local fixture only. Verifies current DB session, Origin and synchronizer
+        CSRF before atomically binding an attempt. Server owns provider origin
+        and callback. prompt=login/max_age=0 request reauthentication but are not
+        accepted as proof of MFA; completion must verify signed fixture evidence.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credential, binding, csrfToken, origin]
+              properties:
+                credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                binding: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                origin: { type: string, maxLength: 2048 }
+      responses:
+        '201':
+          description: Server-controlled authorization URL and opaque state.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [state, authorizationUrl]
+                properties:
+                  state: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                  authorizationUrl: { type: string, format: uri }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '500': { $ref: '#/components/responses/SafeError' }
+  /internal/identity/step-up/callback:
+    post:
+      operationId: completeInternalLocalStepUp
+      summary: Complete a session-bound local fixture step-up
+      description: >-
+        Local-only signed MFA fixture contract, not verified Cognito MFA.
+        Consumes the bound one-time attempt, verifies PKCE/nonce/token pair and
+        signed MFA evidence, then atomically checks DB freshness/permissions and
+        rotates the session. Client cannot supply MFA, identity or permission
+        fields. Production composition remains disabled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [state, binding, credential, code]
+              properties:
+                state: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                binding: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                code: { type: string, minLength: 1, maxLength: 8192 }
+      responses:
+        '201':
+          description: New session credentials for the authenticated BFF only.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [credential, csrfToken, absoluteExpiresAt]
+                properties:
+                  absoluteExpiresAt: { type: string, format: date-time }
+                  credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                  csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '500': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/identity/logout:
+    post:
+      operationId: requestInternalSignOut
+      summary: Revoke application sessions and persist a provider sign-out request
+      description: >-
+        Performs Origin and session-bound CSRF validation within the revocation
+        transaction. A 202 response confirms local revocation and durable storage,
+        not provider completion. Pending global operations block new login.
+        Exact session/scope replay returns its existing operation without revoking
+        later sessions. No provider delivery worker is registered by this endpoint.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credential, csrfToken, origin, scope]
+              properties:
+                credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                origin: { type: string, maxLength: 2048 }
+                scope: { type: string, enum: [CURRENT, ALL] }
+      responses:
+        '202':
+          description: Local revocation is committed; provider status is reported separately.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [operationId, status, localRevoked]
+                properties:
+                  operationId: { type: string, format: uuid }
+                  status: { type: string, enum: [PENDING, IN_PROGRESS, REVIEW_REQUIRED, COMPLETED] }
+                  localRevoked: { type: boolean, const: true }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '500': { $ref: '#/components/responses/SafeError' }
+  /internal/identity/session/csrf:
+    post:
+      operationId: verifyInternalSessionCsrf
+      summary: Verify the session-bound synchronizer token before BFF token delivery
+      description: >-
+        Verifies the authenticated session and the token hash in PostgreSQL.
+        Origin must equal the configured callback origin. Does not extend idle
+        time or authorize any later mutation. Each mutating use case must perform
+        its own current authorization and CSRF checks at the required boundary.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credential, csrfToken, origin]
+              properties:
+                credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                origin: { type: string, maxLength: 2048 }
+      responses:
+        '200':
+          description: Token matches the current active session and exact origin.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [valid]
+                properties:
+                  valid: { type: boolean, const: true }
+        '400':
+          $ref: '#/components/responses/SafeError'
+        '401':
+          $ref: '#/components/responses/SafeError'
+        '403':
+          $ref: '#/components/responses/SafeError'
+        '500':
+          $ref: '#/components/responses/SafeError'
+        '503':
+          $ref: '#/components/responses/SafeError'
+  /internal/identity/session:
+    post:
+      operationId: readInternalAuthenticatedSession
+      summary: Verify a session and return its current account and permission snapshot
+      description: >-
+        Reads encrypted provider tokens and verifies signed claims on the API.
+        May refresh tokens, but never records user activity or extends idle time.
+        An active refresh lease returns 503; this is not a logout instruction.
+        Permissions are current DB grants. Sensitive commands still require a
+        privileged session and authorization inside their owning transaction.
+        This read is not an authorization fence for later commands.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credential]
+              properties:
+                credential:
+                  type: string
+                  pattern: '^[A-Za-z0-9_-]{43}$'
+      responses:
+        '200':
+          description: Active session and current DB permission snapshot.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [userId, emailVerified, sessionKind, permissions, expiresAt, absoluteExpiresAt]
+                properties:
+                  userId: { type: string, format: uuid }
+                  emailVerified: { type: boolean }
+                  sessionKind:
+                    type: string
+                    enum: [USER, PRIVILEGED]
+                  permissions:
+                    type: array
+                    uniqueItems: true
+                    items: { type: string }
+                  expiresAt: { type: string, format: date-time }
+                  absoluteExpiresAt: { type: string, format: date-time }
+        '400':
+          $ref: '#/components/responses/SafeError'
+        '401':
+          $ref: '#/components/responses/SafeError'
+        '403':
+          $ref: '#/components/responses/SafeError'
+        '500':
+          $ref: '#/components/responses/SafeError'
+        '503':
+          $ref: '#/components/responses/SafeError'
+  /internal/identity/login-attempts:
+    post:
+      operationId: createInternalLoginAttempt
+      summary: Store an encrypted PKCE attempt and return its authorization URL
+      description: >-
+        The trusted BFF supplies a random browser binding and keeps it in an
+        HttpOnly attempt-scoped cookie. The API generates state, nonce and PKCE
+        secrets; only the verifier remains private to the API. Provider domain,
+        client and redirect URI come from server configuration, never this body.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [binding]
+              properties:
+                binding:
+                  type: string
+                  pattern: '^[A-Za-z0-9_-]{43}$'
+      responses:
+        '201':
+          description: Attempt stored with a five-minute lifetime.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [state, authorizationUrl]
+                properties:
+                  state:
+                    type: string
+                    pattern: '^[A-Za-z0-9_-]{43}$'
+                  authorizationUrl:
+                    type: string
+                    format: uri
+        '400':
+          $ref: '#/components/responses/SafeError'
+        '401':
+          $ref: '#/components/responses/SafeError'
+        '500':
+          $ref: '#/components/responses/SafeError'
+  /internal/identity/callback:
+    post:
+      operationId: completeInternalLoginCallback
+      summary: Consume a browser-bound login attempt and create one session
+      description: >-
+        Redirect URI, nonce and PKCE verifier are server-owned. A consumed
+        attempt cannot be retried; start a new login after an unknown outcome.
+        Credentials in the response are for the trusted BFF only and must not
+        be returned to browser JavaScript or included in URLs or logs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [state, binding, code]
+              properties:
+                state:
+                  type: string
+                  pattern: '^[A-Za-z0-9_-]{43}$'
+                binding:
+                  type: string
+                  pattern: '^[A-Za-z0-9_-]{43}$'
+                code:
+                  type: string
+                  minLength: 1
+                  maxLength: 8192
+      responses:
+        '201':
+          description: One USER session was created for the consumed attempt.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [credential, csrfToken, absoluteExpiresAt]
+                properties:
+                  absoluteExpiresAt:
+                    type: string
+                    format: date-time
+                    description: Database-owned upper bound for session cookie expiry.
+                  credential:
+                    type: string
+                    pattern: '^[A-Za-z0-9_-]{43}$'
+                  csrfToken:
+                    type: string
+                    pattern: '^[A-Za-z0-9_-]{43}$'
+        '400':
+          $ref: '#/components/responses/SafeError'
+        '401':
+          $ref: '#/components/responses/SafeError'
+        '403':
+          $ref: '#/components/responses/SafeError'
+        '500':
+          $ref: '#/components/responses/SafeError'
+        '503':
+          $ref: '#/components/responses/SafeError'
+  /internal/identity/session/activity:
+    post:
+      operationId: recordInternalSessionActivity
+      summary: Record a trusted user action or explicit continue operation
+      description: >-
+        Requires a currently verified provider/session pair and matching Origin/CSRF.
+        USER_ACTION is coalesced; CONTINUE records immediately. Polling and session
+        reads never call this endpoint and never extend idle expiry.
+      security: [{ InternalServiceCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credential, csrfToken, origin, source]
+              properties:
+                credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                origin: { type: string, format: uri, maxLength: 2048 }
+                source: { type: string, enum: [USER_ACTION, CONTINUE] }
+      responses:
+        '204':
+          description: Activity was recorded or safely coalesced.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/seller/profile/read:
+    post:
+      operationId: readInternalOwnSellerProfile
+      summary: Read the authenticated user's current test seller profile
+      security: [{ InternalServiceCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credential]
+              properties:
+                credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+      responses:
+        '200':
+          description: The current profile, or null before first submission.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [profile]
+                properties:
+                  profile:
+                    oneOf:
+                      - type: 'null'
+                      - $ref: '#/components/schemas/OwnSellerProfile'
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/seller/listings/read:
+    post:
+      operationId: readInternalOwnListings
+      summary: Read one page of the authenticated seller's own listings
+      security: [{ InternalServiceCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReadOwnListingsCommand' }
+      responses:
+        '200':
+          description: Own listing page, ordered by updated_at DESC and ID DESC.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnListingPage' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/seller/listings/create:
+    post:
+      operationId: createInternalListingDraft
+      summary: Create one draft listing for the currently eligible seller
+      security: [{ InternalServiceCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InternalListingCommand' }
+      responses:
+        '201':
+          description: A DRAFT listing and content version 1 were committed.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreateListingDraftResult' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '409': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/seller/listings/{listingId}/edit:
+    post:
+      operationId: editInternalListingDraft
+      summary: Append a content version to an owned DRAFT or REJECTED listing
+      security: [{ InternalServiceCredential: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InternalEditListingCommand' }
+      responses:
+        '200':
+          description: The durable edited listing version.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EditListingDraftResult' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '404': { $ref: '#/components/responses/SafeError' }
+        '409': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/seller/listings/{listingId}/submit:
+    post:
+      operationId: submitInternalListingForReview
+      summary: Submit the current eligible listing version and immutable media manifest for moderation
+      security: [{ InternalServiceCredential: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InternalSubmitListingCommand' }
+      responses:
+        '200':
+          description: The listing version and media manifest were committed for review.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SubmitListingForReviewResult' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '404': { $ref: '#/components/responses/SafeError' }
+        '409': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/seller/listings/{listingId}/media:
+    put:
+      operationId: replaceInternalListingMedia
+      summary: Replace the ordered READY media references on an owned mutable listing
+      security: [{ InternalServiceCredential: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InternalListingMediaCommand' }
+      responses:
+        '200':
+          description: The current ordered media set and manifest revision.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SetListingMediaResult' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '404': { $ref: '#/components/responses/SafeError' }
+        '409': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/seller/listings/{listingId}/media/read:
+    post:
+      operationId: readInternalOwnListingMedia
+      summary: Sign short-lived GET URLs for READY variants selected on the authenticated seller's own listing
+      description: >-
+        Requires an active account and listing ownership. Only the current manifest's READY assets are returned.
+        Each URL targets the exact processed S3 object version and expires within 60 seconds. The response is no-store.
+      security: [{ InternalServiceCredential: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReadOwnListingMediaCommand' }
+      responses:
+        '200':
+          description: Current selected media and short-lived exact-version read capabilities.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnListingMediaResult' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '404': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/seller/listings/{listingId}/uploads:
+    post:
+      operationId: reserveInternalListingUpload
+      summary: Reserve one upload intent and issue a short-lived create-only PUT capability
+      security: [{ InternalServiceCredential: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InternalReserveListingUploadCommand' }
+      responses:
+        '201':
+          description: One durable upload intent and a short-lived capability when the intent is still eligible for signing.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReserveListingUploadResult' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '404': { $ref: '#/components/responses/SafeError' }
+        '409': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/seller/listings/{listingId}/uploads/{intentId}/cancel:
+    post:
+      operationId: cancelInternalListingUpload
+      summary: Cancel an authenticated seller upload intent before receipt admission
+      description: >-
+        Requires an active owner session and matching Origin/CSRF. Cancellation uses the same upload-intent row lock
+        as receipt admission. If cancellation commits first, later receipts are ignored; admitted intents conflict.
+        The quarantine object is eligible for cleanup only after the upload capability has expired.
+      security: [{ InternalServiceCredential: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: intentId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InternalListingUploadCancellationCommand' }
+      responses:
+        '200':
+          description: Durable cancellation result; repeated matching idempotency requests replay the same result.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CancelListingUploadResult' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '404': { $ref: '#/components/responses/SafeError' }
+        '409': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/seller/listings/{listingId}/uploads/read:
+    post:
+      operationId: readInternalOwnListingUploadStatuses
+      summary: Read recent upload and processing states for the authenticated seller's current listing manifest
+      description: >-
+        Requires an active account and listing ownership. Returns only status projections for the current manifest,
+        recent terminal intents and assets belonging to the listing. Storage keys, signed URLs, checksums and provider
+        error details are never returned. The response is no-store.
+      security: [{ InternalServiceCredential: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReadOwnListingUploadStatusesCommand' }
+      responses:
+        '200':
+          description: Current listing version, media manifest revision and bounded upload status projection.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnListingUploadStatusesResult' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '404': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/seller/profile/submit:
+    post:
+      operationId: submitInternalSellerProfile
+      summary: Submit or resubmit the authenticated user's test seller profile
+      security: [{ InternalServiceCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InternalSellerCommand'
+      responses:
+        '201':
+          description: A new immutable seller profile version is pending review.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SellerSubmissionResult' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '409': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+  /internal/seller/profiles/{sellerId}/review:
+    post:
+      operationId: reviewInternalSellerProfile
+      summary: Review exactly one current test seller profile version
+      security: [{ InternalServiceCredential: [] }]
+      parameters:
+        - in: path
+          name: sellerId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InternalSellerCommand'
+      responses:
+        '200':
+          description: The durable review outcome.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SellerReviewResult' }
+        '400': { $ref: '#/components/responses/SafeError' }
+        '401': { $ref: '#/components/responses/SafeError' }
+        '403': { $ref: '#/components/responses/SafeError' }
+        '409': { $ref: '#/components/responses/SafeError' }
+        '503': { $ref: '#/components/responses/SafeError' }
+components:
+  securitySchemes:
+    InternalServiceCredential:
+      type: apiKey
+      in: header
+      name: x-internal-service-credential
+      description: Local-only random service credential configured outside source.
+  responses:
+    SafeError:
+      description: >-
+        Safe error envelope. 400 VALIDATION_ERROR; 401 UNAUTHORIZED;
+        403 FORBIDDEN; 404 NOT_FOUND; 409 CONFLICT; 500 INTERNAL_ERROR; 503 SERVICE_UNAVAILABLE.
+        A 503 does not authorize retrying the same authorization code or attempt.
+      headers:
+        Cache-Control:
+          schema: { type: string, const: no-store }
+        x-request-id:
+          required: true
+          schema: { type: string, format: uuid }
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [code, message, requestId]
+            properties:
+              code:
+                type: string
+                enum: [VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, CONFLICT, INTERNAL_ERROR, SERVICE_UNAVAILABLE]
+              message:
+                type: string
+              requestId:
+                type: string
+                format: uuid
+  schemas:
+    ReadOwnListingReviewHistoryCommand:
+      type: object
+      additionalProperties: false
+      required: [credential, csrfToken, origin]
+      properties:
+        credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        origin: { type: string, format: uri, maxLength: 2048 }
+    OwnListingReviewHistory:
+      type: object
+      additionalProperties: false
+      required: [listingId, items]
+      properties:
+        listingId: { type: string, format: uuid }
+        items:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/OwnListingReviewHistoryItem' }
+    OwnListingReviewHistoryItem:
+      type: object
+      additionalProperties: false
+      required: [listingVersion, decision, reason, decidedAt]
+      properties:
+        listingVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        decision: { type: string, enum: [APPROVED, REJECTED] }
+        reason: { type: string, minLength: 10, maxLength: 1000 }
+        decidedAt: { type: string, format: date-time }
+    ReadListingReviewPreviewCommand:
+      type: object
+      additionalProperties: false
+      required: [credential, csrfToken, origin, version]
+      properties:
+        credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        origin: { type: string, format: uri, maxLength: 2048 }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+    ListingReviewPreview:
+      type: object
+      additionalProperties: false
+      required: [listingId, listingVersion, manifestRevision, submittedAt, title, description, categoryCode, conditionCode, images]
+      properties:
+        listingId: { type: string, format: uuid }
+        listingVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        manifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        submittedAt: { type: string, format: date-time }
+        title: { type: string, minLength: 5, maxLength: 120 }
+        description: { type: string, minLength: 20, maxLength: 5000 }
+        categoryCode: { type: string, minLength: 1, maxLength: 80 }
+        conditionCode: { type: string, minLength: 1, maxLength: 80 }
+        images:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items: { $ref: '#/components/schemas/ListingReviewPreviewImage' }
+    ListingReviewPreviewImage:
+      type: object
+      additionalProperties: false
+      required: [assetId, position, thumbnail, detail]
+      properties:
+        assetId: { type: string, format: uuid }
+        position: { type: integer, minimum: 0, maximum: 7 }
+        thumbnail: { $ref: '#/components/schemas/ListingReviewPreviewMediaUrl' }
+        detail: { $ref: '#/components/schemas/ListingReviewPreviewMediaUrl' }
+    ListingReviewPreviewMediaUrl:
+      type: object
+      additionalProperties: false
+      required: [url, expiresAt]
+      properties:
+        url: { type: string, format: uri }
+        expiresAt: { type: string, format: date-time }
+    ReadListingReviewQueueCommand:
+      type: object
+      additionalProperties: false
+      required: [credential, csrfToken, origin]
+      properties:
+        credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        origin: { type: string, format: uri, maxLength: 2048 }
+        limit: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        cursor: { type: string, minLength: 1, maxLength: 512 }
+    ListingReviewQueuePage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/ListingReviewQueueItem' }
+        nextCursor:
+          type: [string, 'null']
+          maxLength: 512
+    ListingReviewQueueItem:
+      type: object
+      additionalProperties: false
+      required: [listingId, version, submittedAt, title, categoryCode, conditionCode]
+      properties:
+        listingId: { type: string, format: uuid }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        submittedAt: { type: string, format: date-time }
+        title: { type: string, minLength: 5, maxLength: 120 }
+        categoryCode: { type: string, minLength: 1, maxLength: 80 }
+        conditionCode: { type: string, minLength: 1, maxLength: 80 }
+    InternalListingReviewCommand:
+      type: object
+      additionalProperties: false
+      required: [credential, csrfToken, origin, idempotencyKey, command]
+      properties:
+        credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        origin: { type: string, format: uri, maxLength: 2048 }
+        idempotencyKey: { type: string, format: uuid }
+        command: { $ref: '#/components/schemas/ListingReviewDecisionCommand' }
+    ListingReviewDecisionCommand:
+      type: object
+      additionalProperties: false
+      required: [testData, listingVersion, decision, reason]
+      properties:
+        testData: { type: boolean, const: true }
+        listingVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        decision: { type: string, enum: [APPROVED, REJECTED] }
+        reason: { type: string, minLength: 10, maxLength: 1000 }
+    ListingReviewDecisionResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, listingVersion, decision, status, version]
+      properties:
+        listingId: { type: string, format: uuid }
+        listingVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        decision: { type: string, enum: [APPROVED, REJECTED] }
+        status: { type: string, enum: [APPROVED, REJECTED] }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+    InternalListingSuspensionCommand:
+      type: object
+      additionalProperties: false
+      required: [credential, csrfToken, origin, idempotencyKey, command]
+      properties:
+        credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        origin: { type: string, format: uri, maxLength: 2048 }
+        idempotencyKey: { type: string, format: uuid }
+        command: { $ref: '#/components/schemas/ListingSuspensionCommand' }
+    ListingSuspensionCommand:
+      type: object
+      additionalProperties: false
+      required: [testData, reason]
+      properties:
+        testData: { type: boolean, const: true }
+        reason: { type: string, minLength: 10, maxLength: 1000 }
+    ListingSuspensionResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, status, version, auctionHandoff]
+      properties:
+        listingId: { type: string, format: uuid }
+        status: { type: string, const: SUSPENDED }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        auctionHandoff: { type: string, const: PENDING }
+    InternalListingCommand:
+      type: object
+      additionalProperties: false
+      required: [credential, csrfToken, origin, idempotencyKey, command]
+      properties:
+        credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        origin: { type: string, format: uri, maxLength: 2048 }
+        idempotencyKey: { type: string, format: uuid }
+        command: { $ref: '#/components/schemas/CreateListingDraftCommand' }
+    InternalEditListingCommand:
+      type: object
+      additionalProperties: false
+      required: [credential, csrfToken, origin, idempotencyKey, command]
+      properties:
+        credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        origin: { type: string, format: uri, maxLength: 2048 }
+        idempotencyKey: { type: string, format: uuid }
+        command: { $ref: '#/components/schemas/EditListingDraftCommand' }
+    InternalSubmitListingCommand:
+      type: object
+      additionalProperties: false
+      required: [credential, csrfToken, origin, idempotencyKey, command]
+      properties:
+        credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        origin: { type: string, format: uri, maxLength: 2048 }
+        idempotencyKey: { type: string, format: uuid }
+        command: { $ref: '#/components/schemas/SubmitListingForReviewCommand' }
+    InternalListingMediaCommand:
+      type: object
+      additionalProperties: false
+      required: [credential, csrfToken, origin, idempotencyKey, command]
+      properties:
+        credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        origin: { type: string, format: uri, maxLength: 2048 }
+        idempotencyKey: { type: string, format: uuid }
+        command: { $ref: '#/components/schemas/SetListingMediaCommand' }
+    CreateListingDraftCommand:
+      type: object
+      additionalProperties: false
+      required: [title, description, categoryCode, conditionCode]
+      properties:
+        title: { type: string, minLength: 5, maxLength: 120 }
+        description: { type: string, minLength: 20, maxLength: 5000 }
+        categoryCode: { type: string, minLength: 1, maxLength: 80 }
+        conditionCode: { type: string, minLength: 1, maxLength: 80 }
+    ReadOwnListingsCommand:
+      type: object
+      additionalProperties: false
+      required: [credential]
+      properties:
+        credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        limit: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        cursor: { type: string, maxLength: 512 }
+    ReadOwnListingMediaCommand:
+      type: object
+      additionalProperties: false
+      required: [credential]
+      properties:
+        credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+    ReadOwnListingUploadStatusesCommand:
+      type: object
+      additionalProperties: false
+      required: [credential]
+      properties:
+        credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+    CreateListingDraftResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, status, version]
+      properties:
+        listingId: { type: string, format: uuid }
+        status: { type: string, const: DRAFT }
+        version: { type: string, pattern: '^1$' }
+    EditListingDraftCommand:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, title, description, categoryCode, conditionCode]
+      properties:
+        expectedVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        expectedManifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        title: { type: string, minLength: 5, maxLength: 120 }
+        description: { type: string, minLength: 20, maxLength: 5000 }
+        categoryCode: { type: string, minLength: 1, maxLength: 80 }
+        conditionCode: { type: string, minLength: 1, maxLength: 80 }
+    SubmitListingForReviewCommand:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, expectedManifestRevision]
+      properties:
+        expectedVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        expectedManifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+    SetListingMediaCommand:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, expectedManifestRevision, assetIds]
+      properties:
+        expectedVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        expectedManifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        assetIds:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items: { type: string, format: uuid }
+    SetListingMediaResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, version, manifestRevision, assetIds]
+      properties:
+        listingId: { type: string, format: uuid }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        manifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        assetIds:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items: { type: string, format: uuid }
+    OwnListingMediaResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, version, manifestRevision, items]
+      properties:
+        listingId: { type: string, format: uuid }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        manifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        items:
+          type: array
+          maxItems: 8
+          items: { $ref: '#/components/schemas/OwnListingMediaItem' }
+    OwnListingUploadStatusesResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, version, manifestRevision, uploads]
+      properties:
+        listingId: { type: string, format: uuid }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        manifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        uploads:
+          type: array
+          maxItems: 64
+          items: { $ref: '#/components/schemas/OwnListingUploadStatus' }
+    OwnListingUploadStatus:
+      type: object
+      additionalProperties: false
+      required: [intentId, state, expiresAt, assetId, position]
+      properties:
+        intentId: { type: string, format: uuid }
+        state: { type: string, enum: [UPLOAD_PENDING, VERIFYING_UPLOAD, PROCESSING, READY, FAILED, EXPIRED, CANCELLED] }
+        expiresAt: { type: string, format: date-time }
+        assetId: { oneOf: [{ type: 'null' }, { type: string, format: uuid }] }
+        position: { oneOf: [{ type: 'null' }, { type: integer, minimum: 0, maximum: 7 }] }
+    OwnListingMediaItem:
+      type: object
+      additionalProperties: false
+      required: [assetId, position, variants]
+      properties:
+        assetId: { type: string, format: uuid }
+        position: { type: integer, minimum: 0, maximum: 7 }
+        variants:
+          type: object
+          additionalProperties: false
+          required: [thumbnail, detail]
+          properties:
+            thumbnail: { $ref: '#/components/schemas/PrivateMediaReadCapability' }
+            detail: { $ref: '#/components/schemas/PrivateMediaReadCapability' }
+    PrivateMediaReadCapability:
+      type: object
+      additionalProperties: false
+      required: [url, expiresAt]
+      properties:
+        url: { type: string, format: uri }
+        expiresAt: { type: string, format: date-time }
+    InternalReserveListingUploadCommand:
+      type: object
+      additionalProperties: false
+      required: [credential, csrfToken, origin, idempotencyKey, command]
+      properties:
+        credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        origin: { type: string, format: uri, maxLength: 2048 }
+        idempotencyKey: { type: string, format: uuid }
+        command: { $ref: '#/components/schemas/ReserveListingUploadCommand' }
+    ReserveListingUploadCommand:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, expectedManifestRevision, sizeBytes, contentType, sha256]
+      properties:
+        expectedVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        expectedManifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        sizeBytes: { type: integer, minimum: 1, maximum: 8388608 }
+        contentType: { type: string, enum: [image/jpeg, image/png, image/webp] }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+    ReserveListingUploadResult:
+      type: object
+      additionalProperties: false
+      required: [intentId, expiresAt, capability]
+      properties:
+        intentId: { type: string, format: uuid }
+        expiresAt: { type: string, format: date-time }
+        capability:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/ListingUploadCapability'
+    InternalListingUploadCancellationCommand:
+      type: object
+      additionalProperties: false
+      required: [credential, csrfToken, origin, idempotencyKey, command]
+      properties:
+        credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        origin: { type: string, format: uri, maxLength: 2048 }
+        idempotencyKey: { type: string, format: uuid }
+        command:
+          type: object
+          additionalProperties: false
+    CancelListingUploadResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, intentId, state]
+      properties:
+        listingId: { type: string, format: uuid }
+        intentId: { type: string, format: uuid }
+        state: { type: string, const: CANCELLED }
+    ListingUploadCapability:
+      type: object
+      additionalProperties: false
+      required: [url, method, headers, expiresAt]
+      properties:
+        url: { type: string, format: uri }
+        method: { type: string, const: PUT }
+        headers:
+          type: object
+          additionalProperties: false
+          required: [content-type, if-none-match, x-amz-checksum-sha256]
+          properties:
+            content-type: { type: string, enum: [image/jpeg, image/png, image/webp] }
+            if-none-match: { type: string, const: '*' }
+            x-amz-checksum-sha256: { type: string, pattern: '^[A-Za-z0-9+/]{43}=$' }
+        expiresAt: { type: string, format: date-time }
+    EditListingDraftResult:
+      type: object
+      description: >-
+        A newly executed edit returns DRAFT. REJECTED remains in the schema for a replay of an idempotent result
+        recorded before the rejected-to-draft transition was introduced.
+      additionalProperties: false
+      required: [listingId, status, version, currentContentVersion]
+      properties:
+        listingId: { type: string, format: uuid }
+        status: { type: string, enum: [DRAFT, REJECTED] }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        currentContentVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+    SubmitListingForReviewResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, status, version, currentContentVersion]
+      properties:
+        listingId: { type: string, format: uuid }
+        status: { type: string, const: PENDING_REVIEW }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        currentContentVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+    OwnListingPage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/OwnListing' }
+        nextCursor: { oneOf: [{ type: 'null' }, { type: string, maxLength: 512 }] }
+    OwnListing:
+      type: object
+      additionalProperties: false
+      required: [listingId, status, version, currentContentVersion, title, description, categoryCode, conditionCode, createdAt, updatedAt]
+      properties:
+        listingId: { type: string, format: uuid }
+        status: { type: string, enum: [DRAFT, PENDING_REVIEW, REJECTED, APPROVED, PUBLISHED, SUSPENDED, ARCHIVED] }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        currentContentVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        title: { type: string }
+        description: { type: string }
+        categoryCode: { type: string }
+        conditionCode: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    InternalSellerCommand:
+      type: object
+      additionalProperties: false
+      required: [credential, csrfToken, origin, idempotencyKey, command]
+      properties:
+        credential: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        origin: { type: string, format: uri, maxLength: 2048 }
+        idempotencyKey: { type: string, format: uuid }
+        command: { type: object }
+    SellerSubmissionResult:
+      type: object
+      additionalProperties: false
+      required: [sellerId, profileVersion, status]
+      properties:
+        sellerId: { type: string, format: uuid }
+        profileVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        status: { type: string, const: PENDING_REVIEW }
+    SellerReviewResult:
+      type: object
+      additionalProperties: false
+      required: [sellerId, profileVersion, status]
+      properties:
+        sellerId: { type: string, format: uuid }
+        profileVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        status: { type: string, enum: [APPROVED, REJECTED] }
+    OwnSellerProfile:
+      type: object
+      additionalProperties: false
+      required: [sellerId, profileVersion, status, testData, fakeDisplayName, fakeDescription]
+      properties:
+        sellerId: { type: string, format: uuid }
+        profileVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        status: { type: string, enum: [PENDING_REVIEW, APPROVED, REJECTED, SUSPENDED] }
+        testData: { const: true }
+        fakeDisplayName: { type: string, minLength: 3, maxLength: 80 }
+        fakeDescription: { type: string, minLength: 10, maxLength: 2000 }

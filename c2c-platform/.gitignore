@@ -1,0 +1,39 @@
+# Dependencies and generated output
+node_modules/
+**/node_modules/
+.turbo/
+**/.next/
+**/dist/
+**/build/
+**/coverage/
+
+# Environment files and credentials
+.env*
+!.env.example
+**/.env*
+!**/.env.example
+env-credentials-handoff/
+**/env-credentials-handoff/
+*.pem
+*.key
+*.p12
+
+# Local data, logs and editor state
+/.local-docs/
+data/
+backups/
+*.log
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local AI/tooling metadata
+.playwright-mcp/
+.claude/
+.gitnexus/
+
+# Test output
+*.tsbuildinfo
+next-env.d.ts
+**/cdk.out/

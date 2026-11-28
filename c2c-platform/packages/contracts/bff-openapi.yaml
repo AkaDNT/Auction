@@ -1,0 +1,1239 @@
+openapi: 3.1.0
+info:
+  title: Auction C2C Browser Authentication API
+  version: 1.0.0
+  description: >-
+    Implemented local prototype routes only. Production identity configuration
+    fails closed. Opaque HttpOnly cookies identify application sessions;
+    provider tokens are never returned. No live Cognito or browser verification
+    is implied by this document. All responses use Cache-Control no-store.
+paths:
+  /api/auth/mfa/totp:
+    post:
+      operationId: beginBrowserTotpEnrollment
+      summary: Start TOTP enrollment for the current session
+      description: Requires exact Origin and synchronizer CSRF. Empty body only. Returns a one-time setup secret and local otpauth URI; never provider tokens.
+      security: [{ SessionCookie: [] }]
+      responses:
+        '201':
+          description: One-time TOTP setup material.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+            Referrer-Policy: { schema: { type: string, const: no-referrer } }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [secretCode, otpauthUri]
+                properties:
+                  secretCode: { type: string, pattern: '^[A-Z2-7]{16,128}$' }
+                  otpauthUri: { type: string, format: uri }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/auth/mfa/totp/verify:
+    post:
+      operationId: completeBrowserTotpEnrollment
+      summary: Verify a six-digit TOTP enrollment code
+      security: [{ SessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [userCode]
+              properties: { userCode: { type: string, pattern: '^\d{6}$' } }
+      responses:
+        '200':
+          description: TOTP enrollment completed.
+          headers: { Cache-Control: { schema: { type: string, const: no-store } } }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [enrolled]
+                properties: { enrolled: { type: boolean, const: true } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/auth/step-up/callback:
+    get:
+      operationId: completeBrowserLocalStepUp
+      summary: Complete the session-bound local fixture step-up and rotate cookies
+      description: >-
+        Requires the current opaque session cookie plus the matching HttpOnly
+        step-up attempt cookie. Exact state/code query only. API verifies signed
+        fixture MFA, nonce, DB permissions/freshness and atomically rotates the
+        session. Success replaces session/CSRF cookies with DB-owned expiry and
+        redirects to configured web root. Failure/replay clears only the matching
+        attempt cookie, never replaces session cookies. Provider errors can occur
+        after commit; do not replay the code automatically. Local-only flow.
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: query
+          name: state
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        - in: query
+          name: code
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 8192 }
+      responses:
+        '303': { $ref: '#/components/responses/Redirect' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/auth/step-up:
+    post:
+      operationId: startBrowserLocalStepUp
+      summary: Start a provider step-up bound to the current session
+      description: >-
+        Requires exact Origin, session/CSRF cookies and matching X-CSRF-Token.
+        Empty body only; no query parameters. Creates a distinct HttpOnly attempt
+        cookie scoped to /api/auth/step-up/callback for five minutes. Does not
+        change session kind or session cookies. The default response redirects
+        to the provider; an Accept: application/json request returns the
+        validated authorization URL for a client-side top-level navigation.
+        Sandbox Cognito requests password plus TOTP step-up claims; production
+        identity remains disabled. Reauthentication hints do not prove MFA.
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: header
+          name: Origin
+          required: true
+          schema: { type: string, format: uri }
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        - in: header
+          name: Accept
+          required: false
+          schema: { type: string }
+      responses:
+        '200':
+          description: Validated provider URL for client-side top-level navigation
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+            Referrer-Policy: { schema: { type: string, const: no-referrer } }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [authorizationUrl]
+                properties:
+                  authorizationUrl: { type: string, format: uri, maxLength: 8192 }
+        '303': { $ref: '#/components/responses/Redirect' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/auth/login:
+    post:
+      operationId: startBrowserLogin
+      summary: Start a browser-bound PKCE login attempt
+      description: >-
+        Requires exact configured Origin. Sets a distinct HttpOnly SameSite=Lax
+        attempt cookie, scoped to /api/auth/callback for five minutes.
+        Client must navigate to the returned provider redirect. No business
+        command is retried by this endpoint.
+      security: []
+      responses:
+        '303':
+          $ref: '#/components/responses/Redirect'
+        '403':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /api/auth/callback:
+    get:
+      operationId: completeBrowserLogin
+      summary: Complete exactly one correlated provider callback
+      description: >-
+        Requires the matching HttpOnly attempt cookie. Rejects unknown query
+        parameters. Success sets HttpOnly session and CSRF cookies at path /,
+        expires the matching attempt cookie and redirects to configured web root.
+        Errors clear only that attempt cookie, not existing session cookies.
+      security: []
+      parameters:
+        - in: query
+          name: state
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        - in: query
+          name: code
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 8192 }
+      responses:
+        '303':
+          $ref: '#/components/responses/Redirect'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /api/auth/session:
+    get:
+      operationId: readBrowserSession
+      summary: Read a verified session snapshot without extending idle expiry
+      description: >-
+        No query parameters. Rejects cross-origin request metadata. A snapshot
+        does not authorize a later mutation or activate privileged permissions.
+        Failure preserves existing cookies.
+      security: [{ SessionCookie: [] }]
+      responses:
+        '200':
+          description: Explicit public session projection; no credentials or CSRF token.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [userId, emailVerified, sessionKind, permissions, expiresAt, absoluteExpiresAt]
+                properties:
+                  userId: { type: string, format: uuid }
+                  emailVerified: { type: boolean }
+                  sessionKind: { type: string, enum: [USER, PRIVILEGED] }
+                  permissions:
+                    type: array
+                    maxItems: 100
+                    uniqueItems: true
+                    items: { type: string, minLength: 1, maxLength: 128 }
+                  expiresAt: { type: string, format: date-time }
+                  absoluteExpiresAt: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/auth/csrf:
+    get:
+      operationId: readBrowserCsrfToken
+      summary: Deliver the session-bound synchronizer token after API verification
+      description: >-
+        Requires both HttpOnly cookies. No query parameters; rejects cross-origin
+        metadata. Does not extend idle expiry or authorize later mutations.
+      security: [{ SessionCookie: [] }]
+      responses:
+        '200':
+          description: Token may be used in X-CSRF-Token for the matching session.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [csrfToken]
+                properties:
+                  csrfToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/auth/logout:
+    post:
+      operationId: requestBrowserLogout
+      summary: Commit application revocation before clearing browser cookies
+      description: >-
+        Exact Origin and matching X-CSRF-Token/CSRF cookie required; API also
+        verifies the stored session-bound hash. No query parameters. Provider
+        completion is independent of local revocation. A successful response
+        expires session and CSRF cookies at path /. Failures preserve cookies.
+        Navigate the browser to providerLogoutUrl to clear managed-login state;
+        returning that URL does not itself navigate or prove provider logout.
+        ALL pending/unknown blocks new login until provider completion and a
+        fresh trusted login attempt. No automatic command replay after login.
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: header
+          name: Origin
+          required: true
+          schema: { type: string, format: uri }
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [scope]
+              properties:
+                scope: { type: string, enum: [CURRENT, ALL] }
+      responses:
+        '202':
+          description: Local revocation confirmed; provider state remains explicit.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [localRevoked, providerStatus, providerLogoutUrl]
+                properties:
+                  localRevoked: { type: boolean, const: true }
+                  providerStatus: { type: string, enum: [PENDING, IN_PROGRESS, REVIEW_REQUIRED, COMPLETED] }
+                  providerLogoutUrl:
+                    type: string
+                    format: uri
+                    description: Server-owned provider /logout URL with client_id and fixed logout_uri only.
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/auth/session/activity:
+    post:
+      operationId: recordBrowserSessionActivity
+      summary: Record a direct user action subject to server-side coalescing
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '204':
+          description: Activity was recorded or safely coalesced.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/auth/session/continue:
+    post:
+      operationId: continueBrowserSession
+      summary: Explicitly continue a still-active session without coalescing
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '204':
+          description: The active session idle deadline was extended within its absolute cap.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/seller/profile:
+    get:
+      operationId: readOwnSellerProfile
+      summary: Read the authenticated user's current test seller profile
+      security: [{ SessionCookie: [] }]
+      responses:
+        '200':
+          description: Current profile or null before first submission.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [profile]
+                properties:
+                  profile:
+                    oneOf:
+                      - type: 'null'
+                      - $ref: '#/components/schemas/OwnSellerProfile'
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    post:
+      operationId: submitOwnSellerProfile
+      summary: Submit or resubmit test-only seller onboarding data
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SellerSubmissionCommand' }
+      responses:
+        '201':
+          description: A new immutable profile version is pending review.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SellerSubmissionResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/seller/listings:
+    get:
+      operationId: readOwnListings
+      summary: Read the authenticated seller's own listing drafts and history
+      description: >-
+        Requires the opaque HttpOnly session cookie. Defaults to 20 records and
+        supports keyset pagination up to 50 records using the returned cursor.
+        The session account must be active; seller eligibility is not required to
+        read previously created own listings. Responses contain no internal IDs
+        beyond listing identifiers and no private contact or moderation evidence.
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: query
+          name: limit
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - in: query
+          name: cursor
+          required: false
+          schema: { type: string, maxLength: 512 }
+      responses:
+        '200':
+          description: One own-listings page.
+          headers: { Cache-Control: { $ref: '#/components/headers/NoStore' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnListingPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createOwnListingDraft
+      summary: Create a DRAFT listing for the currently eligible seller
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateListingDraftCommand' }
+      responses:
+        '201':
+          description: One listing draft and content version 1 were committed.
+          headers: { Cache-Control: { $ref: '#/components/headers/NoStore' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreateListingDraftResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/seller/listings/{listingId}:
+    patch:
+      operationId: editOwnListingDraft
+      summary: Append a content version to an owned DRAFT or REJECTED listing
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditListingDraftCommand' }
+      responses:
+        '200':
+          description: The durable edited listing version.
+          headers: { Cache-Control: { $ref: '#/components/headers/NoStore' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EditListingDraftResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/seller/listings/{listingId}/submit:
+    post:
+      operationId: submitOwnListingForReview
+      summary: Submit the current eligible listing version and ready media manifest for moderation
+      description: >-
+        Requires the active seller's session, exact Origin, matching CSRF token and an idempotency key.
+        The command includes the expected listing version and manifest revision. A successful response
+        means the immutable version was committed to PENDING_REVIEW; it does not publish the listing.
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubmitOwnListingForReviewCommand' }
+      responses:
+        '200':
+          description: The exact current content version was submitted for moderation.
+          headers: { Cache-Control: { $ref: '#/components/headers/NoStore' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SubmitOwnListingForReviewResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/seller/listings/{listingId}/review-history:
+    get:
+      operationId: readOwnListingReviewHistory
+      summary: Read moderation outcomes and seller-visible reasons for the current seller's listing
+      description: >-
+        Requires the opaque HttpOnly session cookie. The seller identity is derived from the session and cannot be
+        supplied by the caller. Returns the latest 50 versioned moderation decisions, newest version first, and no reviewer identity or
+        internal notes. A non-owned or unknown listing returns the same 404. The response is never cached.
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Owner-scoped, bounded moderation history.
+          headers: { Cache-Control: { $ref: '#/components/headers/NoStore' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnListingReviewHistory' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/seller/listings/{listingId}/media:
+    get:
+      operationId: readOwnListingMedia
+      summary: Read selected media for the authenticated seller's own listing
+      description: >-
+        Requires an active session and listing ownership. Returns only READY variants from the current manifest.
+        Signed S3 URLs are bearer capabilities valid for at most 60 seconds; responses are never cached.
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Selected media with short-lived exact-version read URLs.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+            Referrer-Policy: { schema: { type: string, const: no-referrer } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnListingMediaResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    put:
+      operationId: replaceOwnListingMedia
+      summary: Replace the ordered selected media for an owned mutable listing
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetListingMediaCommand' }
+      responses:
+        '200':
+          description: The current ordered media set and manifest revision.
+          headers: { Cache-Control: { $ref: '#/components/headers/NoStore' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SetListingMediaResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/seller/listings/{listingId}/uploads:
+    get:
+      operationId: readOwnListingUploadStatuses
+      summary: Read upload and processing states for the authenticated seller's current listing manifest
+      description: >-
+        Requires an active session and listing ownership. Returns a bounded projection of current-manifest uploads,
+        linked assets, and recent intents. The response contains no storage keys, provider details or signed URLs and
+        is never cached.
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Current listing version, manifest revision and upload processing states.
+          headers: { Cache-Control: { $ref: '#/components/headers/NoStore' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnListingUploadStatusesResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    post:
+      operationId: reserveOwnListingUpload
+      summary: Reserve one listing upload and receive its short-lived upload capability
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReserveListingUploadCommand' }
+      responses:
+        '201':
+          description: Upload reservation; a retry may issue a fresh capability for the same still-valid intent.
+          headers: { Cache-Control: { $ref: '#/components/headers/NoStore' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReserveListingUploadResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/seller/listings/{listingId}/uploads/{intentId}:
+    delete:
+      operationId: cancelOwnListingUpload
+      summary: Cancel an upload before its receipt is admitted
+      description: >-
+        Requires the active seller session, exact Origin, matching CSRF token and an idempotency key.
+        Cancellation is serialized with receipt admission. If cancellation commits first, later receipts are ignored;
+        an admitted upload cannot be cancelled. The quarantine object is cleaned only after the signed capability
+        has expired. Response is never cached.
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: intentId
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Upload intent is cancelled; retry with the same key returns the same result.
+          headers: { Cache-Control: { $ref: '#/components/headers/NoStore' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CancelListingUploadResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/moderation/listings:
+    get:
+      operationId: readListingModerationQueue
+      summary: Read the authenticated moderator's pending listing review queue
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: query
+          name: limit
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - in: query
+          name: cursor
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 512 }
+      responses:
+        '200':
+          description: Bounded queue projection; every request is authorized by the internal API.
+          headers: { Cache-Control: { $ref: '#/components/headers/NoStore' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListingModerationQueuePage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/moderation/listings/{listingId}/preview:
+    get:
+      operationId: readListingModerationPreview
+      summary: Read the exact submitted listing version and short-lived private image URLs
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: query
+          name: version
+          required: true
+          schema: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+      responses:
+        '200':
+          description: Exact private preview projection; response is never stored by browser or intermediaries.
+          headers: { Cache-Control: { $ref: '#/components/headers/NoStore' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListingModerationPreview' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/moderation/listings/{listingId}/review:
+    post:
+      operationId: decideListingModeration
+      summary: Approve or reject one exact submitted listing version
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ListingModerationDecisionCommand' }
+      responses:
+        '200':
+          description: Durable review result. Approval does not publish the listing.
+          headers: { Cache-Control: { $ref: '#/components/headers/NoStore' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListingModerationDecisionResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/moderation/listings/{listingId}/suspend:
+    post:
+      operationId: suspendPublishedListing
+      summary: Suspend a published listing and durably request auction review handoff
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: path
+          name: listingId
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ListingSuspensionCommand' }
+      responses:
+        '200':
+          description: Listing status and handoff request are committed; auction processing remains asynchronous.
+          headers: { Cache-Control: { $ref: '#/components/headers/NoStore' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListingSuspensionResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/moderation/sellers/{sellerId}/review:
+    post:
+      operationId: reviewSellerProfile
+      summary: Review the current test seller profile with a privileged session
+      security: [{ SessionCookie: [] }]
+      parameters:
+        - in: path
+          name: sellerId
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SellerReviewCommand' }
+      responses:
+        '200':
+          description: Durable review outcome.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SellerReviewResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: auction-session-local
+      description: Local-only opaque HttpOnly SameSite=Lax cookie; never a provider JWT.
+  headers:
+    NoStore:
+      required: true
+      schema: { type: string, const: no-store }
+  parameters:
+    Origin:
+      in: header
+      name: Origin
+      required: true
+      schema: { type: string, format: uri }
+    CsrfToken:
+      in: header
+      name: X-CSRF-Token
+      required: true
+      schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Redirect:
+      description: Server-controlled redirect; cookie values must never be logged.
+      headers:
+        Cache-Control: { $ref: '#/components/headers/NoStore' }
+        Location:
+          required: true
+          schema: { type: string, format: uri }
+        Set-Cookie:
+          required: true
+          schema: { type: string }
+    Error:
+      description: >-
+        Safe error envelope. 400 BAD_REQUEST, 401 UNAUTHORIZED, 403 FORBIDDEN,
+        404 NOT_FOUND, 409 CONFLICT, 503 SERVICE_UNAVAILABLE. A503 does not prove a command was uncommitted
+        and does not permit automatically replaying an authorization code.
+      headers:
+        Cache-Control: { $ref: '#/components/headers/NoStore' }
+        x-request-id:
+          required: true
+          schema: { type: string, format: uuid }
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [code, message, requestId]
+            properties:
+              code: { type: string, enum: [BAD_REQUEST, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, CONFLICT, SERVICE_UNAVAILABLE] }
+              message: { type: string }
+              requestId: { type: string, format: uuid }
+  schemas:
+    OwnListingReviewHistory:
+      type: object
+      additionalProperties: false
+      required: [listingId, items]
+      properties:
+        listingId: { type: string, format: uuid }
+        items:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/OwnListingReviewHistoryItem' }
+    OwnListingReviewHistoryItem:
+      type: object
+      additionalProperties: false
+      required: [listingVersion, decision, reason, decidedAt]
+      properties:
+        listingVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        decision: { type: string, enum: [APPROVED, REJECTED] }
+        reason: { type: string, minLength: 10, maxLength: 1000 }
+        decidedAt: { type: string, format: date-time }
+    ListingModerationQueuePage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/ListingModerationQueueItem' }
+        nextCursor: { oneOf: [{ type: 'null' }, { type: string, minLength: 1, maxLength: 512 }] }
+    ListingModerationQueueItem:
+      type: object
+      additionalProperties: false
+      required: [listingId, version, submittedAt, title, categoryCode, conditionCode]
+      properties:
+        listingId: { type: string, format: uuid }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        submittedAt: { type: string, format: date-time }
+        title: { type: string, minLength: 5, maxLength: 120 }
+        categoryCode: { type: string, minLength: 1, maxLength: 80 }
+        conditionCode: { type: string, minLength: 1, maxLength: 80 }
+    ListingModerationPreview:
+      type: object
+      additionalProperties: false
+      required: [listingId, listingVersion, manifestRevision, submittedAt, title, description, categoryCode, conditionCode, images]
+      properties:
+        listingId: { type: string, format: uuid }
+        listingVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        manifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        submittedAt: { type: string, format: date-time }
+        title: { type: string, minLength: 5, maxLength: 120 }
+        description: { type: string, minLength: 20, maxLength: 5000 }
+        categoryCode: { type: string, minLength: 1, maxLength: 80 }
+        conditionCode: { type: string, minLength: 1, maxLength: 80 }
+        images:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items: { $ref: '#/components/schemas/ListingModerationPreviewImage' }
+    ListingModerationPreviewImage:
+      type: object
+      additionalProperties: false
+      required: [assetId, position, thumbnail, detail]
+      properties:
+        assetId: { type: string, format: uuid }
+        position: { type: integer, minimum: 0, maximum: 7 }
+        thumbnail: { $ref: '#/components/schemas/PrivateImageCapability' }
+        detail: { $ref: '#/components/schemas/PrivateImageCapability' }
+    PrivateImageCapability:
+      type: object
+      additionalProperties: false
+      required: [url, expiresAt]
+      properties:
+        url: { type: string, format: uri }
+        expiresAt: { type: string, format: date-time }
+    ListingModerationDecisionCommand:
+      type: object
+      additionalProperties: false
+      required: [testData, listingVersion, decision, reason]
+      properties:
+        testData: { type: boolean, const: true }
+        listingVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        decision: { type: string, enum: [APPROVED, REJECTED] }
+        reason: { type: string, minLength: 10, maxLength: 1000 }
+    ListingModerationDecisionResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, listingVersion, decision, status, version]
+      properties:
+        listingId: { type: string, format: uuid }
+        listingVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        decision: { type: string, enum: [APPROVED, REJECTED] }
+        status: { type: string, enum: [APPROVED, REJECTED] }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+    ListingSuspensionCommand:
+      type: object
+      additionalProperties: false
+      required: [testData, reason]
+      properties:
+        testData: { type: boolean, const: true }
+        reason: { type: string, minLength: 10, maxLength: 1000 }
+    ListingSuspensionResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, status, version, auctionHandoff]
+      properties:
+        listingId: { type: string, format: uuid }
+        status: { type: string, const: SUSPENDED }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        auctionHandoff: { type: string, const: PENDING }
+    CreateListingDraftCommand:
+      type: object
+      additionalProperties: false
+      required: [title, description, categoryCode, conditionCode]
+      properties:
+        title: { type: string, minLength: 5, maxLength: 120 }
+        description: { type: string, minLength: 20, maxLength: 5000 }
+        categoryCode: { type: string, minLength: 1, maxLength: 80 }
+        conditionCode: { type: string, minLength: 1, maxLength: 80 }
+    CreateListingDraftResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, status, version]
+      properties:
+        listingId: { type: string, format: uuid }
+        status: { type: string, const: DRAFT }
+        version: { type: string, pattern: '^1$' }
+    EditListingDraftCommand:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, title, description, categoryCode, conditionCode]
+      properties:
+        expectedVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        expectedManifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        title: { type: string, minLength: 5, maxLength: 120 }
+        description: { type: string, minLength: 20, maxLength: 5000 }
+        categoryCode: { type: string, minLength: 1, maxLength: 80 }
+        conditionCode: { type: string, minLength: 1, maxLength: 80 }
+    SetListingMediaCommand:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, expectedManifestRevision, assetIds]
+      properties:
+        expectedVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        expectedManifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        assetIds:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items: { type: string, format: uuid }
+    SetListingMediaResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, version, manifestRevision, assetIds]
+      properties:
+        listingId: { type: string, format: uuid }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        manifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        assetIds:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items: { type: string, format: uuid }
+    OwnListingMediaResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, version, manifestRevision, items]
+      properties:
+        listingId: { type: string, format: uuid }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        manifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        items:
+          type: array
+          maxItems: 8
+          items: { $ref: '#/components/schemas/OwnListingMediaItem' }
+    OwnListingUploadStatusesResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, version, manifestRevision, uploads]
+      properties:
+        listingId: { type: string, format: uuid }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        manifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        uploads:
+          type: array
+          maxItems: 64
+          items: { $ref: '#/components/schemas/OwnListingUploadStatus' }
+    OwnListingUploadStatus:
+      type: object
+      additionalProperties: false
+      required: [intentId, state, expiresAt, assetId, position]
+      properties:
+        intentId: { type: string, format: uuid }
+        state: { type: string, enum: [UPLOAD_PENDING, VERIFYING_UPLOAD, PROCESSING, READY, FAILED, EXPIRED, CANCELLED] }
+        expiresAt: { type: string, format: date-time }
+        assetId: { oneOf: [{ type: 'null' }, { type: string, format: uuid }] }
+        position: { oneOf: [{ type: 'null' }, { type: integer, minimum: 0, maximum: 7 }] }
+    OwnListingMediaItem:
+      type: object
+      additionalProperties: false
+      required: [assetId, position, variants]
+      properties:
+        assetId: { type: string, format: uuid }
+        position: { type: integer, minimum: 0, maximum: 7 }
+        variants:
+          type: object
+          additionalProperties: false
+          required: [thumbnail, detail]
+          properties:
+            thumbnail: { $ref: '#/components/schemas/PrivateMediaReadCapability' }
+            detail: { $ref: '#/components/schemas/PrivateMediaReadCapability' }
+    PrivateMediaReadCapability:
+      type: object
+      additionalProperties: false
+      required: [url, expiresAt]
+      properties:
+        url: { type: string, format: uri }
+        expiresAt: { type: string, format: date-time }
+    ReserveListingUploadCommand:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, expectedManifestRevision, sizeBytes, contentType, sha256]
+      properties:
+        expectedVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        expectedManifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        sizeBytes: { type: integer, minimum: 1, maximum: 8388608 }
+        contentType: { type: string, enum: [image/jpeg, image/png, image/webp] }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+    ReserveListingUploadResult:
+      type: object
+      additionalProperties: false
+      required: [intentId, expiresAt, capability]
+      properties:
+        intentId: { type: string, format: uuid }
+        expiresAt: { type: string, format: date-time }
+        capability:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/ListingUploadCapability'
+    CancelListingUploadResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, intentId, state]
+      properties:
+        listingId: { type: string, format: uuid }
+        intentId: { type: string, format: uuid }
+        state: { type: string, const: CANCELLED }
+    ListingUploadCapability:
+      type: object
+      additionalProperties: false
+      required: [url, method, headers, expiresAt]
+      properties:
+        url: { type: string, format: uri }
+        method: { type: string, const: PUT }
+        headers:
+          type: object
+          additionalProperties: false
+          required: [content-type, if-none-match, x-amz-checksum-sha256]
+          properties:
+            content-type: { type: string, enum: [image/jpeg, image/png, image/webp] }
+            if-none-match: { type: string, const: '*' }
+            x-amz-checksum-sha256: { type: string, pattern: '^[A-Za-z0-9+/]{43}=$' }
+        expiresAt: { type: string, format: date-time }
+    EditListingDraftResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, status, version, currentContentVersion]
+      properties:
+        listingId: { type: string, format: uuid }
+        status: { type: string, enum: [DRAFT, REJECTED] }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        currentContentVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+    SubmitOwnListingForReviewCommand:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, expectedManifestRevision]
+      properties:
+        expectedVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        expectedManifestRevision: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+    SubmitOwnListingForReviewResult:
+      type: object
+      additionalProperties: false
+      required: [listingId, status, version, currentContentVersion]
+      properties:
+        listingId: { type: string, format: uuid }
+        status: { type: string, const: PENDING_REVIEW }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        currentContentVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+    OwnListingPage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/OwnListing' }
+        nextCursor: { oneOf: [{ type: 'null' }, { type: string, maxLength: 512 }] }
+    OwnListing:
+      type: object
+      additionalProperties: false
+      required: [listingId, status, version, currentContentVersion, title, description, categoryCode, conditionCode, createdAt, updatedAt]
+      properties:
+        listingId: { type: string, format: uuid }
+        status: { type: string, enum: [DRAFT, PENDING_REVIEW, REJECTED, APPROVED, PUBLISHED, SUSPENDED, ARCHIVED] }
+        version: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        currentContentVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        title: { type: string }
+        description: { type: string }
+        categoryCode: { type: string }
+        conditionCode: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    SellerSubmissionCommand:
+      type: object
+      additionalProperties: false
+      required: [testData, fakeDisplayName, fakeDescription, expectedVersion]
+      properties:
+        testData: { const: true }
+        fakeDisplayName: { type: string, minLength: 3, maxLength: 80 }
+        fakeDescription: { type: string, minLength: 10, maxLength: 2000 }
+        expectedVersion:
+          oneOf:
+            - type: 'null'
+            - type: string
+              pattern: '^[1-9][0-9]{0,18}$'
+    SellerReviewCommand:
+      type: object
+      additionalProperties: false
+      required: [testData, profileVersion, decision, reason]
+      properties:
+        testData: { const: true }
+        profileVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        decision: { type: string, enum: [APPROVED, REJECTED] }
+        reason: { type: string, minLength: 10, maxLength: 1000 }
+    SellerSubmissionResult:
+      type: object
+      additionalProperties: false
+      required: [sellerId, profileVersion, status]
+      properties:
+        sellerId: { type: string, format: uuid }
+        profileVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        status: { type: string, const: PENDING_REVIEW }
+    SellerReviewResult:
+      type: object
+      additionalProperties: false
+      required: [sellerId, profileVersion, status]
+      properties:
+        sellerId: { type: string, format: uuid }
+        profileVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        status: { type: string, enum: [APPROVED, REJECTED] }
+    OwnSellerProfile:
+      type: object
+      additionalProperties: false
+      required: [sellerId, profileVersion, status, testData, fakeDisplayName, fakeDescription]
+      properties:
+        sellerId: { type: string, format: uuid }
+        profileVersion: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        status: { type: string, enum: [PENDING_REVIEW, APPROVED, REJECTED, SUSPENDED] }
+        testData: { const: true }
+        fakeDisplayName: { type: string, minLength: 3, maxLength: 80 }
+        fakeDescription: { type: string, minLength: 10, maxLength: 2000 }

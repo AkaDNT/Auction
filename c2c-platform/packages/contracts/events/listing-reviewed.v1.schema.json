@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:auction:listing:reviewed:v1:payload",
+  "title": "Listing reviewed v1 outbox payload",
+  "description": "Versioned moderation decision. The reason and reviewer identity remain in the protected audit/read model, not in the event payload.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["listingId", "listingVersion", "decision", "testData"],
+  "properties": {
+    "listingId": { "type": "string", "format": "uuid" },
+    "listingVersion": { "type": "string", "pattern": "^[1-9][0-9]{0,18}$" },
+    "decision": { "type": "string", "enum": ["APPROVED", "REJECTED"] },
+    "testData": { "type": "boolean", "const": true }
+  }
+}

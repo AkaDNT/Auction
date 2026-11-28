@@ -1,0 +1,21 @@
+{
+  "name": "@repo/infra",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint --config ../../packages/shared/eslint.config.mjs \"src/**/*.ts\"",
+    "synth": "npm run build && cdk synth --app \"node dist/app.js\" --no-lookups",
+    "synth:bootstrap-access": "npm run build && cdk synth --app \"node dist/bootstrap-access-app.js\" --no-lookups",
+    "synth:media-alerts": "npm run build && cdk synth --app \"node dist/media-reconciliation-alerts-app.js\" --no-lookups",
+    "synth:media-storage": "npm run build && cdk synth --app \"node dist/listing-media-storage-app.js\" --no-lookups"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "2.277.0",
+    "constructs": "10.8.1"
+  },
+  "devDependencies": {
+    "aws-cdk": "2.1148.1"
+  }
+}
